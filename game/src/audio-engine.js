@@ -62,7 +62,14 @@ export function createAudioEngine() {
     ensureStarted,
     updateFlightSound,
     gateChime() { tone(880, 0.22, 'sine', 0.16); tone(1318, 0.34, 'sine', 0.14, 0.09); },
-    thermalRise() { tone(523, 0.3, 'triangle', 0.07); tone(784, 0.4, 'triangle', 0.06, 0.12); },
+    thermalRise(chain = 1) {
+      const lift = Math.min(chain, 5);
+      tone(523 + lift * 60, 0.3, 'triangle', 0.07);
+      tone(784 + lift * 80, 0.4, 'triangle', 0.06, 0.12);
+    },
+    buoyDrop() { tone(392, 0.18, 'sine', 0.1); tone(294, 0.3, 'sine', 0.08, 0.1); },
+    rescueSaved() { [659, 880, 1174].forEach((f, i) => tone(f, 0.36, 'triangle', 0.14, i * 0.11)); },
+    splashMiss() { tone(196, 0.4, 'sine', 0.1); tone(147, 0.5, 'sine', 0.08, 0.12); },
     touchdownThump() { tone(74, 0.32, 'sine', 0.3); tone(118, 0.2, 'triangle', 0.12, 0.03); },
     crashCrunch() { tone(58, 0.7, 'sawtooth', 0.22); tone(41, 0.9, 'square', 0.14, 0.05); },
     fanfare() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.42, 'triangle', 0.13, i * 0.13)); },

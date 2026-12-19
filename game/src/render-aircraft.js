@@ -132,13 +132,13 @@ export function drawAircraft(ctx, plane, time, width, height, cockpitMode) {
   const lights = [[-156, 24, '#ff3b30', true], [156, 24, '#2ee66b', true], [0, 96, '#ffffff', strobe]];
   for (const [lx, ly, colour, lit] of lights) {
     if (!lit) continue;
-    const glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, 17);
+    const glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, 10);
     glow.addColorStop(0, colour);
     glow.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(lx, ly, 17, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(lx, ly, 10, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = colour;
-    ctx.beginPath(); ctx.arc(lx, ly, 3.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(lx, ly, 3.2, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 }
@@ -218,8 +218,10 @@ function drawArtificialHorizon(ctx, x, y, radius, plane) {
 }
 
 // The dashboard arc across the bottom: five lit gauges around the horizon.
+// Chase view keeps it slim — this panel is the ONE instrument system, the
+// head-up display carries no duplicate altitude/speed/heading boxes.
 export function drawInstrumentPanel(ctx, plane, width, height, cockpitMode) {
-  const panelHeight = cockpitMode ? 196 : 148;
+  const panelHeight = cockpitMode ? 196 : 106;
   const top = height - panelHeight;
   const gradient = ctx.createLinearGradient(0, top, 0, height);
   gradient.addColorStop(0, 'rgba(24,34,44,0.92)');
@@ -245,8 +247,8 @@ export function drawInstrumentPanel(ctx, plane, width, height, cockpitMode) {
     ctx.arc((width / 12) * i, top + 40 - Math.sin((i / 12) * Math.PI) * 30, 2.6, 0, Math.PI * 2);
     ctx.fill();
   }
-  const radius = cockpitMode ? 54 : 43;
-  const cy = height - panelHeight / 2 - 4;
+  const radius = cockpitMode ? 54 : 31;
+  const cy = height - panelHeight / 2 - 9;
   const knots = plane.speed * 1.944;
   const feet = plane.alt * 3.281;
   const headingDeg = ((plane.heading * 180 / Math.PI) % 360 + 360) % 360;
@@ -271,12 +273,25 @@ export function drawInstrumentPanel(ctx, plane, width, height, cockpitMode) {
   // Flaps and stall lamps.
   const lamp = (x, label, lit, colour) => {
     ctx.fillStyle = lit ? colour : 'rgba(90,105,120,0.5)';
-    ctx.beginPath(); ctx.arc(x, top + 30, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, top + 26, 6, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(255,207,135,0.85)';
     ctx.font = '600 10px system-ui, sans-serif';
-    ctx.fillText(label, x, top + 52);
+    ctx.fillText(label, x, top + 46);
   };
   lamp(width * 0.40, 'FLAPS', plane.flaps, '#2ee66b');
   lamp(width * 0.60, 'STALL', plane.stallWarning, '#ff3b30');
   lamp(width * 0.645, 'THERMAL', plane.inThermal, '#6fd6ff');
+  // Hull bar on the right edge of the panel: the one number with no gauge.
+  const hullX = width * 0.945, hullTop = cy - radius, hullHeight = radius * 2;
+  ctx.fillStyle = '#0d141b';
+  ctx.fillRect(hullX - 11, hullTop, 22, hullHeight);
+  ctx.strokeStyle = 'rgba(255,190,90,0.55)';
+  ctx.strokeRect(hullX - 11, hullTop, 22, hullHeight);
+  ctx.fillStyle = plane.hull < 30 ? '#ff5544' : '#2ee66b';
+  const hullFill = hullHeight * Math.max(0, Math.min(1, plane.hull / 100));
+  ctx.fillRect(hullX - 8, hullTop + hullHeight - hullFill, 16, hullFill);
+  ctx.fillStyle = 'rgba(255,207,135,0.85)';
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('HULL', hullX, hullTop + hullHeight + 18);
 }

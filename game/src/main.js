@@ -1,19 +1,23 @@
 // main.js — SQUALLRUNNER game loop: states, scoring, weather, particles, demo.
 // One job: wire the modules together. Title attract mode flies itself behind
 // the menu; the campaign runs 3 sorties with carry-over fuel, hull, score and
-// one refit choice after each deck landing. D toggles the autopilot demo.
+// one refit choice after each deck landing. Between gates, wrecked boats
+// flare for a buoy drop; thermals chain for multiplied bonuses; a squall
+// cell travels the coast and shakes whoever flies through it. D is the demo.
 
-import { buildHarbourTown, buildPineForest, LANDMARKS } from './world-terrain.js';
-import { SORTIES, buildGateCourse, buildThermals } from './missions-gates.js';
+import { buildHarbourTown, buildPineForest, LANDMARKS, HARBOUR, BOATS, FLOCKS } from './world-terrain.js';
+import { SORTIES, BUOYS_PER_SORTIE, buildGateCourse, buildThermals, buildRescues } from './missions-gates.js';
 import { createAircraft, stepAircraft, checkDeckLanding, angleWrap, clamp } from './aircraft-physics.js';
 import {
+  dropBuoy, stepBuoy, scoreSplash, predictSplash, createChain, catchThermal, stepChain,
+} from './rescue-chain.js';
+import {
   SKY_STYLES, makeCamera, drawSky, drawTerrain, drawGateRing, drawThermalColumn,
-  drawCarrierDeck, drawTownAndPines, drawLandmarks, projectPoint,
+  drawCarrierDeck, drawProps, drawWreck, drawBuoy, drawAimMarker,
+  squallCellAt, drawSquallCell, projectPoint,
 } from './render-scene.js';
 import { drawAircraft, drawInstrumentPanel } from './render-aircraft.js';
-import {
-  drawHudTapes, drawObjectiveBanner, drawStatusBars, drawRadarScope, drawWarnings,
-} from './hud-instruments.js';
+import { drawTopHud, drawRadarScope, drawWarnings } from './hud-instruments.js';
 import {
   drawTitleScreen, drawBriefingCard, drawUpgradeChoice, drawCampaignVerdict, drawPauseCard,
 } from './screens-campaign.js';
@@ -25,8 +29,14 @@ const ctx = canvas.getContext('2d');
 const WIDTH = canvas.width, HEIGHT = canvas.height;
 document.getElementById('boot-note').remove();
 
-const houses = buildHarbourTown();
-const trees = buildPineForest();
+const world = {
+  houses: buildHarbourTown(),
+  trees: buildPineForest(),
+  harbour: HARBOUR,
+  boats: BOATS,
+  flocks: FLOCKS,
+  landmarks: LANDMARKS,
+};
 const audio = createAudioEngine();
 const input = createInputControls(canvas);
 
@@ -36,9 +46,12 @@ const game = {
   streak: 0, bestStreak: 0, upgrades: {}, cockpitMode: false, demo: false,
   message: '', messageTimer: 0, objectiveText: '', targetRelativeBearing: 0,
   deckState: null, sortieName: '', gatesPassed: 0, gatesTotal: 6, windKnots: 0,
-  particles: [], lightning: 0,
+  rescuesSaved: 0, rescuesTotal: 3, totalRescuesSaved: 0, buoysLeft: BUOYS_PER_SORTIE,
+  chainCount: 0, chainTimer: 0, bestChain: 0, inSquallCell: false,
+  particles: [], lightning: 0, buoys: [],
 };
-let plane, gates, thermals, deck, sortie, sky;
+let plane, gates, thermals, wrecks, deck, sortie, sky;
+let chain = createChain();
 
 function startSortie(index, keepCarryOver) {
   sortie = SORTIES[index];
@@ -50,6 +63,14 @@ function startSortie(index, keepCarryOver) {
   plane.hull = carriedHull;
   gates = buildGateCourse(sortie);
   thermals = buildThermals(sortie);
+  wrecks = buildRescues(sortie);
+  chain = createChain();
+  game.buoys = [];
+  game.buoysLeft = BUOYS_PER_SORTIE;
+  game.rescuesSaved = 0;
+  game.rescuesTotal = wrecks.length;
+  game.chainCount = 0;
+  game.chainTimer = 0;
   deck = {
     ...sortie.deck,
     heading: sortie.deck.headingDeg * Math.PI / 180,
@@ -67,6 +88,7 @@ function startSortie(index, keepCarryOver) {
 function startCampaign() {
   game.score = 0; game.totalGatesPassed = 0; game.landings = 0;
   game.streak = 0; game.bestStreak = 0; game.upgrades = {};
+  game.totalRescuesSaved = 0; game.bestChain = 0;
   startSortie(0, false);
   game.state = 'briefing';
 }
@@ -81,11 +103,51 @@ function currentTarget() {
   return { east: deck.east, north: deck.north, alt: deck.deckAlt + 30, gate: null };
 }
 
+// The squall always blows from the southwest, across the course.
+function currentWind() {
+  return { speed: sortie.windKnots * 0.514, heading: 4.1 };
+}
+
+function releaseBuoy() {
+  if (game.buoysLeft <= 0) {
+    if (!game.demo) showMessage('NO BUOYS LEFT — THE DECK CREW RESTOCKS AFTER LANDING');
+    return;
+  }
+  game.buoysLeft--;
+  game.buoys.push(dropBuoy(plane));
+  audio.buoyDrop();
+  if (!game.demo) showMessage(`BUOY AWAY — ${game.buoysLeft} LEFT`, 1.8);
+}
+
+// Nearest unsaved wreck close enough to be worth an aim marker.
+function nearestWreck(maxDist) {
+  let best = null;
+  for (const wreck of wrecks) {
+    if (wreck.saved) continue;
+    const dist = Math.hypot(plane.east - wreck.east, plane.north - wreck.north);
+    if (dist < maxDist && (!best || dist < best.dist)) best = { wreck, dist };
+  }
+  return best;
+}
+
 // Autopilot: steer at the target, manage height and throttle, flare for decks.
 // It flies the title attract mode and the D-key demo; it is beatable by a human
 // because it takes wide turns and never uses thermals on purpose.
 function autopilotControls() {
   const target = currentTarget();
+  // The demo pilot makes a small detour for a nearby flare, the way a human
+  // would: only with buoys aboard, never on final approach to the deck.
+  if (target.gate && game.buoysLeft > 0) {
+    const near = nearestWreck(900);
+    const gateDist = Math.hypot(target.east - plane.east, target.north - plane.north);
+    if (near && gateDist > 850) {
+      const wreckBearing = Math.atan2(near.wreck.east - plane.east, near.wreck.north - plane.north);
+      if (Math.abs(angleWrap(wreckBearing - plane.heading)) < 0.55) {
+        target.east = near.wreck.east;
+        target.north = near.wreck.north;
+      }
+    }
+  }
   let deckDist = 0;
   if (!target.gate) {
     // Pure pursuit on final: aim at a point on the deck centreline 320 m
@@ -139,18 +201,70 @@ function burstParticles(east, north, alt, colour, count) {
 
 function updateFlight(dt) {
   const controls = game.demo ? autopilotControls() : input.readControls();
+  // Inside the travelling squall cell the wind doubles and the stick shakes.
+  const cell = squallCellAt(game.time);
+  game.inSquallCell = Math.hypot(plane.east - cell.east, plane.north - cell.north) < cell.radius;
+  if (game.inSquallCell) {
+    controls.roll += Math.sin(game.time * 11) * 0.16;
+    controls.pitch += Math.sin(game.time * 13.7) * 0.1;
+  }
+  const wind = currentWind();
   const weather = {
     time: game.time, thermals,
-    windSpeed: sortie.windKnots * 0.514,
-    windHeading: 4.1, // squall blows from the southwest, always across the course
+    windSpeed: wind.speed * (game.inSquallCell ? 2.1 : 1),
+    windHeading: wind.heading,
   };
   const wasInThermal = plane.inThermal;
   const events = stepAircraft(plane, controls, weather, game.upgrades, dt);
-  if (plane.inThermal && !wasInThermal && !game.demo) {
-    showMessage('THERMAL — FREE ALTITUDE, THROTTLE BACK AND SAVE FUEL');
-    audio.thermalRise();
-    game.score += 25;
+  stepChain(chain, dt);
+  game.chainCount = chain.count;
+  game.chainTimer = chain.timer;
+  if (plane.inThermal && !wasInThermal) {
+    const caught = catchThermal(chain);
+    game.chainCount = chain.count;
+    game.chainTimer = chain.timer;
+    game.bestChain = Math.max(game.bestChain, chain.best);
+    game.score += caught.points;
+    if (!game.demo) {
+      showMessage(caught.count > 1
+        ? `THERMAL CHAIN ×${caught.count} +${caught.points} — KEEP THE LINE`
+        : 'THERMAL — FREE ALTITUDE, THROTTLE BACK AND SAVE FUEL');
+      audio.thermalRise(caught.count);
+    }
   }
+  // Buoys fall, splash, and save crews. The demo pilot drops when the
+  // predicted splash sits inside a wreck's ring — no course change needed.
+  if (game.demo && game.buoysLeft > 0 && game.time - (game.lastDropTime || -99) > 9) {
+    const near = nearestWreck(1500);
+    if (near) {
+      const aim = predictSplash(plane, wind);
+      if (Math.hypot(aim.east - near.wreck.east, aim.north - near.wreck.north) < near.wreck.radius * 0.62) {
+        game.lastDropTime = game.time;
+        releaseBuoy();
+      }
+    }
+  }
+  for (const buoy of game.buoys) {
+    if (stepBuoy(buoy, wind, dt) === 'splash') {
+      const result = scoreSplash(buoy, wrecks);
+      if (result) {
+        result.wreck.saved = true;
+        game.rescuesSaved++;
+        game.totalRescuesSaved++;
+        game.score += result.points;
+        burstParticles(result.wreck.east, result.wreck.north, 26, '#2ee66b', 44);
+        audio.rescueSaved();
+        if (!game.demo) {
+          showMessage(`CREW SAVED +${result.points} — ${game.rescuesSaved}/${game.rescuesTotal} WRECKS`, 3.4);
+        }
+      } else {
+        burstParticles(buoy.east, buoy.north, 8, '#cfe6f5', 18);
+        audio.splashMiss();
+        if (!game.demo) showMessage('BUOY MISSED THE RING — LEAD THE FLARE', 2.4);
+      }
+    }
+  }
+  game.buoys = game.buoys.filter((buoy) => buoy.falling || buoy.splashAge < 14);
   for (const event of events) {
     if (event === 'hard-impact') {
       showMessage('HARD IMPACT — HULL DAMAGE');
@@ -219,8 +333,10 @@ function updateFlight(dt) {
   const bearing = Math.atan2(target.east - plane.east, target.north - plane.north);
   game.targetRelativeBearing = angleWrap(bearing - plane.heading);
   const distKm = (Math.hypot(target.east - plane.east, target.north - plane.north) / 1000).toFixed(1);
+  const nearWreck = nearestWreck(1700);
   game.objectiveText = target.gate
     ? `Gate ${game.gatesPassed + 1} of ${gates.length} — ${distKm} km`
+      + (nearWreck && game.buoysLeft > 0 ? ' · SOS flare near — SPACE drops a buoy' : '')
     : `Land on Deck ${deck.name} — ${distKm} km · slow, flaps, centreline`;
   audio.updateFlightSound(plane.throttle, plane.speed, game.state === 'flying' || game.state === 'title');
 }
@@ -275,10 +391,21 @@ function drawScene(dt) {
   const camera = makeCamera(plane, game.cockpitMode ? 'cockpit' : 'chase');
   drawSky(ctx, camera, sky, game.time, WIDTH, HEIGHT);
   drawTerrain(ctx, camera, sky, game.time, WIDTH, HEIGHT);
-  drawTownAndPines(ctx, camera, houses, trees, sortie.sky === 'dusk', WIDTH, HEIGHT);
-  drawLandmarks(ctx, camera, LANDMARKS, game.time, WIDTH, HEIGHT);
+  drawSquallCell(ctx, camera, squallCellAt(game.time), game.time, WIDTH, HEIGHT);
+  drawProps(ctx, camera, world, sky, game.time, WIDTH, HEIGHT);
+  for (const wreck of wrecks) drawWreck(ctx, camera, wreck, game.time, WIDTH, HEIGHT);
   for (const thermal of thermals) drawThermalColumn(ctx, camera, thermal, game.time, WIDTH, HEIGHT);
   drawCarrierDeck(ctx, camera, deck, game.time, WIDTH, HEIGHT);
+  for (const buoy of game.buoys) drawBuoy(ctx, camera, buoy, game.time, WIDTH, HEIGHT);
+  // Aim marker: where a buoy dropped now would splash, green inside a ring.
+  if (game.state === 'flying' && game.buoysLeft > 0) {
+    const near = nearestWreck(1900);
+    if (near) {
+      const aim = predictSplash(plane, currentWind());
+      const inRing = Math.hypot(aim.east - near.wreck.east, aim.north - near.wreck.north) <= near.wreck.radius;
+      drawAimMarker(ctx, camera, aim, inRing, WIDTH, HEIGHT);
+    }
+  }
   const nextIndex = gates.findIndex((gate) => !gate.passed);
   gates.forEach((gate, index) => {
     drawGateRing(ctx, camera, gate, gate.passed ? 'passed' : (index === nextIndex ? 'next' : 'future'), game.time, WIDTH, HEIGHT);
@@ -295,6 +422,9 @@ function handleKeys() {
   if (input.wasPressed('g') && game.state === 'flying' && !game.demo) {
     plane.flaps = !plane.flaps;
     showMessage(plane.flaps ? 'FLAPS DOWN — SLOW AND STEADY' : 'FLAPS UP');
+  }
+  if ((input.wasPressed(' ') || input.wasPressed('b')) && game.state === 'flying' && !game.demo) {
+    releaseBuoy();
   }
   if ((input.wasPressed('p') || input.wasPressed('escape')) && (game.state === 'flying' || game.state === 'paused')) {
     game.state = game.state === 'paused' ? 'flying' : 'paused';
@@ -335,16 +465,14 @@ function frame(now) {
   }
   drawScene(dt);
   if (game.state === 'flying' || game.state === 'paused') {
-    drawHudTapes(ctx, plane, WIDTH);
-    drawObjectiveBanner(ctx, game, WIDTH);
-    drawStatusBars(ctx, plane, game, WIDTH);
-    drawRadarScope(ctx, plane, gates, thermals, deck, WIDTH, HEIGHT);
+    drawTopHud(ctx, plane, game, WIDTH);
+    drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, WIDTH, HEIGHT);
     drawWarnings(ctx, plane, game, WIDTH, HEIGHT);
     if (game.demo) {
       ctx.fillStyle = 'rgba(8,20,30,0.7)';
-      ctx.font = '800 17px system-ui, sans-serif';
+      ctx.font = '800 16px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('DEMO FLIGHT — ENTER TO TAKE THE STICK', WIDTH / 2, HEIGHT - 168);
+      ctx.fillText('DEMO FLIGHT — ENTER TO TAKE THE STICK', WIDTH / 2, HEIGHT - 128);
     }
   }
   if (game.state === 'title') drawTitleScreen(ctx, WIDTH, HEIGHT, game.time);
