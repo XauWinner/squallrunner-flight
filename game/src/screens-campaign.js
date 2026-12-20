@@ -1,11 +1,13 @@
-// screens-campaign.js — title, briefing, upgrade choice and campaign verdict.
+// screens-campaign.js — title, briefing, refit choice and campaign verdict.
 // One job: the full-screen cards between flights. The title is a hero
-// composition over the live attract flight — name, promise, three sortie
-// chips, nothing covering the aircraft. Briefings name each sortie's job;
-// the upgrade card is where the carry-over decision happens.
+// composition over the live attract flight — name, compound-counts
+// promise (9 sorties, 54 gates, 18 fire fronts, 24 feats, 12 refits,
+// rival ghost, night ILS), three round chips, nothing covering the
+// aircraft. Briefings name each sortie's job, Mara Voss and the ILS;
+// the refit card offers three of the 12 refits after each landing.
 
 import { roundRect } from './hud-instruments.js';
-import { CAMPAIGN_TOTALS, SORTIES, UPGRADES, BUOYS_PER_SORTIE } from './missions-gates.js';
+import { CAMPAIGN_TOTALS, UPGRADES, offeredRefits } from './missions-gates.js';
 
 function dimBackdrop(ctx, width, height, alpha) {
   ctx.fillStyle = `rgba(6,16,26,${alpha})`;
@@ -32,19 +34,22 @@ export function drawTitleScreen(ctx, width, height, time) {
   ctx.fillText('SQUALLRUNNER', width / 2, 168);
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#ffd34d';
-  ctx.font = '800 29px system-ui, sans-serif';
+  ctx.font = '800 27px system-ui, sans-serif';
   ctx.fillText(
-    `${CAMPAIGN_TOTALS.sorties} sorties · ${CAMPAIGN_TOTALS.gates} storm gates · ${CAMPAIGN_TOTALS.rescues} rescues · ${CAMPAIGN_TOTALS.fireFronts} fire fronts · ${CAMPAIGN_TOTALS.cargoCrates} cargo crates · ${CAMPAIGN_TOTALS.decks} moving decks`,
-    width / 2, 214);
+    `${CAMPAIGN_TOTALS.sorties} sorties · ${CAMPAIGN_TOTALS.gates} storm gates · ${CAMPAIGN_TOTALS.fireFronts} fire fronts · ${CAMPAIGN_TOTALS.feats} feats · ${CAMPAIGN_TOTALS.refits} refits`,
+    width / 2, 210);
+  ctx.fillStyle = '#ff8c96';
+  ctx.font = '800 22px system-ui, sans-serif';
+  ctx.fillText('🏁 RIVAL GHOST MARA VOSS · 🛬 NIGHT ILS DECK APPROACHES', width / 2, 242);
   ctx.fillStyle = 'rgba(235,246,252,0.94)';
   ctx.font = '500 18.5px system-ui, sans-serif';
-  ctx.fillText('Dawn, blue-hour and dusk over one squall coast: scoop the sea, drown the pine fires,', width / 2, 248);
-  ctx.fillText('winch crates through the swing, chain thermals, and grease the deck landing.', width / 2, 274);
-  // Three slim sortie chips — the promise without the text wall.
+  ctx.fillText('Three storm courses, three rounds into the night: scoop the sea, drown the pine fires,', width / 2, 272);
+  ctx.fillText('winch crates through the swing, outrun the crimson Squallhawk, grease the ILS landing.', width / 2, 298);
+  // Three slim round chips — the promise without the text wall.
   const chipLabels = [
-    '1 · DAWN SQUALL — DECK KESTREL',
-    '2 · BLUE-HOUR HARBOUR — OSPREY',
-    '3 · NIGHT DECK — DECK MERLIN',
+    'ROUND 1 · DAWN → DUSK · 3 DECKS',
+    'ROUND 2 · SQUALL → NIGHTFALL',
+    'ROUND 3 · NIGHT ILS FINALE',
   ];
   ctx.font = '800 15.5px system-ui, sans-serif';
   let chipX = width / 2 - 528;
@@ -83,11 +88,11 @@ export function drawBriefingCard(ctx, sortie, width, height) {
   ctx.fillStyle = 'rgba(160,225,255,0.95)';
   ctx.font = '700 20px system-ui, sans-serif';
   ctx.fillText(
-    `Wind ${sortie.windKnots} kt · 6 gates · ${sortie.rescues.length} wrecks · 2 fire fronts · 1 cargo crate · deck ${sortie.deck.name}`,
+    `Wind ${sortie.windKnots} kt · 6 gates vs Mara Voss · ${sortie.rescues.length} wrecks · 2 fire fronts · 1 cargo crate · deck ${sortie.deck.name}`,
     width / 2, height * 0.34 + 146);
   ctx.fillStyle = 'rgba(255,190,150,0.95)';
   ctx.font = '600 18px system-ui, sans-serif';
-  ctx.fillText('SPACE buoy · X scoop the sea low, X again drops water on fire · V winch the crate, settle the swing.', width / 2, height * 0.34 + 182);
+  ctx.fillText('SPACE buoy · X scoop & water drop · V winch crate · beat Mara gate to gate · fly the ILS needles to the deck.', width / 2, height * 0.34 + 182);
   ctx.fillStyle = '#ffd34d';
   ctx.font = '800 24px system-ui, sans-serif';
   ctx.fillText('ENTER — TAKE OFF', width / 2, height * 0.34 + 232);
@@ -113,8 +118,8 @@ export function drawUpgradeChoice(ctx, game, width, height) {
   });
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 19px system-ui, sans-serif';
-  ctx.fillText('Choose one refit:', width / 2, 402);
-  UPGRADES.forEach((upgrade, index) => {
+  ctx.fillText(`Choose one refit — 3 of ${UPGRADES.length} on offer:`, width / 2, 402);
+  offeredRefits(game.upgrades, game.sortieIndex).forEach((upgrade, index) => {
     const cardWidth = 352, cardX = width / 2 - cardWidth * 1.5 - 24 + index * (cardWidth + 24);
     const owned = game.upgrades[upgrade.id];
     ctx.fillStyle = owned ? 'rgba(30,60,44,0.85)' : 'rgba(8,24,38,0.88)';
@@ -147,17 +152,17 @@ export function drawCampaignVerdict(ctx, game, width, height) {
   ctx.fillStyle = '#ffffff';
   ctx.font = '500 24px system-ui, sans-serif';
   ctx.fillText(won
-    ? 'All 18 gates threaded, three decks caught, and the coast is yours, pilot.'
+    ? `All ${CAMPAIGN_TOTALS.sorties} sorties flown, Mara Voss raced gate to gate, and the night coast is yours, pilot.`
     : 'The storm coast keeps its secrets. Patch her up and fly the campaign again.', width / 2, 244);
   ctx.font = '800 30px ui-monospace, monospace';
   ctx.fillText(`FINAL SCORE ${game.score}`, width / 2, 322);
   ctx.font = '600 21px system-ui, sans-serif';
   ctx.fillStyle = 'rgba(235,246,252,0.94)';
   ctx.fillText(
-    `Gates ${game.totalGatesPassed}/18 · rescues ${game.totalRescuesSaved}/9 · fires out ${game.totalFiresOut}/6 · cargo ${game.totalCargoDelivered}/3`,
+    `Gates ${game.totalGatesPassed}/${CAMPAIGN_TOTALS.gates} · rescues ${game.totalRescuesSaved}/${CAMPAIGN_TOTALS.rescues} · fires out ${game.totalFiresOut}/${CAMPAIGN_TOTALS.fireFronts} · cargo ${game.totalCargoDelivered}/${CAMPAIGN_TOTALS.cargoCrates}`,
     width / 2, 366);
   ctx.fillText(
-    `Deck landings ${game.landings}/3 · best thermal chain ×${game.bestChain} · feats ${game.featsUnlocked}/8`,
+    `Deck landings ${game.landings}/${CAMPAIGN_TOTALS.sorties} · sorties won vs Mara ${game.rivalSortiesWon || 0} · best chain ×${game.bestChain} · feats ${game.featsUnlocked}/${CAMPAIGN_TOTALS.feats}`,
     width / 2, 402);
   ctx.fillStyle = '#ffd34d';
   ctx.font = '800 25px system-ui, sans-serif';

@@ -1,13 +1,17 @@
 // main.js — SQUALLRUNNER game loop: states, scoring, weather, particles, demo.
 // One job: wire the modules together. Title attract mode flies itself behind
-// the menu; the campaign runs 3 sorties (dawn, blue-hour, dusk) with
-// carry-over fuel, hull, score, per-part damage and feats, and one refit
-// choice after each graded deck landing. Between gates the pilot works:
-// buoy drops to flaring wrecks (SPACE), scoop-and-drop water bombing on
-// burning pine fronts (X), underslung crate delivery on the winch (V), and
-// thermal chaining. A squall cell travels the coast and shakes whoever
-// flies through it. D is the demo; the demo pilot also scoops, drops water
-// and snatches cargo when the line is right.
+// the menu; the campaign runs 9 sorties (three storm courses over three
+// rounds into the night, 54 gates) with carry-over fuel, hull, score,
+// per-part damage and 24 feats, and one of 12 refits after each graded
+// deck landing. Between gates the pilot works: buoy drops to flaring
+// wrecks (SPACE), scoop-and-drop water bombing on burning pine fronts
+// (X), underslung crate delivery on the winch (V), thermal chaining —
+// and the gate-by-gate duel with rival ghost Mara Voss in her crimson
+// Squallhawk (rival-ghost.js), whose gap and race position ride the HUD.
+// Every deck final can be flown on the night ILS (night-ils.js):
+// localizer and glideslope needles, sequenced approach lights, PAPI
+// slope lights, and grade bonus for a centred approach. A squall cell
+// travels the coast and shakes whoever flies through it. D is the demo.
 
 import { buildHarbourTown, buildPineForest, terrainHeightAt, LANDMARKS, HARBOUR, BOATS, FLOCKS } from './world-terrain.js';
 import {
@@ -25,7 +29,15 @@ import {
 import {
   drawFireFront, drawWaterDrop, drawScoopSpray, drawCargoRun, drawSlungCrate, drawFallingCrate,
 } from './render-systems.js';
-import { SORTIES, BUOYS_PER_SORTIE, buildGateCourse, buildThermals, buildRescues } from './missions-gates.js';
+import { SORTIES, BUOYS_PER_SORTIE, buildGateCourse, buildThermals, buildRescues, offeredRefits } from './missions-gates.js';
+import {
+  createRivalGhost, stepRivalGhost, rivalRaceStatus,
+  scoreGateSplitAgainstRival, scoreSortieWinAgainstRival, drawRivalGhostAircraft,
+} from './rival-ghost.js';
+import {
+  computeIlsDeviation, createIlsApproachTracker, recordIlsSample,
+  ilsApproachQuality, drawIlsNeedles, drawIlsApproachLights,
+} from './night-ils.js';
 import { createAircraft, stepAircraft, checkDeckLanding, angleWrap, clamp } from './aircraft-physics.js';
 import {
   dropBuoy, stepBuoy, scoreSplash, predictSplash, createChain, catchThermal, stepChain,
@@ -73,29 +85,40 @@ const game = {
   winchOut: false, carrying: false, swingMetres: 0,
   landingGrade: null, debriefLines: [], featsUnlocked: 0, fuelPlan: null,
   parts: createPartDamage(), featLedger: createFeatLedger(),
+  rivalLabel: '', rivalPosition: 1, rivalGapMetres: 0, rivalSortiesWon: 0,
+  ils: null, ilsQuality: 0,
 };
 let plane, gates, thermals, wrecks, deck, sortie, sky;
 let chain = createChain();
 let fireFronts = [], waterTank = createWaterTank(), waterDrops = [];
 let cargoRun = null, winch = createWinch(), fallingCrate = null;
+let rival = null, ilsTracker = createIlsApproachTracker();
 
 function startSortie(index, keepCarryOver) {
   sortie = SORTIES[index];
   sky = SKY_STYLES[sortie.sky];
   const carriedFuel = keepCarryOver && plane ? Math.min(100, plane.fuel + 45) : 100;
-  const carriedHull = keepCarryOver && plane ? Math.min(100, plane.hull + 22) : 100;
+  const carriedHull = keepCarryOver && plane ? Math.min(100, plane.hull + 35) : 100;
   plane = createAircraft(sortie.start);
   plane.fuel = carriedFuel;
   plane.hull = carriedHull;
   gates = buildGateCourse(sortie);
   thermals = buildThermals(sortie);
+  if (game.upgrades.foil) thermals.forEach((t) => { t.lift *= 1.35; });
   wrecks = buildRescues(sortie);
   fireFronts = buildFireFronts(index);
-  waterTank = createWaterTank();
+  waterTank = createWaterTank(game.upgrades.scoop ? 1.6 : 2.4);
   waterDrops = [];
   cargoRun = buildCargoRun(index);
-  winch = createWinch();
+  winch = createWinch(!!game.upgrades.damper);
   fallingCrate = null;
+  rival = createRivalGhost(sortie, index);
+  ilsTracker = createIlsApproachTracker();
+  game.ils = null;
+  game.ilsQuality = 0;
+  game.rivalLabel = 'P1 · MARA VOSS OFF YOUR PORT WING';
+  game.rivalPosition = 1;
+  game.rivalGapMetres = 0;
   chain = createChain();
   game.buoys = [];
   game.firesOut = 0;
@@ -108,7 +131,7 @@ function startSortie(index, keepCarryOver) {
   game.carrying = false;
   game.swingMetres = 0;
   game.landingGrade = null;
-  game.buoysLeft = BUOYS_PER_SORTIE;
+  game.buoysLeft = BUOYS_PER_SORTIE + (game.upgrades.buoyrack ? 2 : 0);
   game.rescuesSaved = 0;
   game.rescuesTotal = wrecks.length;
   game.chainCount = 0;
@@ -132,6 +155,7 @@ function startCampaign() {
   game.streak = 0; game.bestStreak = 0; game.upgrades = {};
   game.totalRescuesSaved = 0; game.bestChain = 0;
   game.totalFiresOut = 0; game.totalCargoDelivered = 0;
+  game.rivalSortiesWon = 0;
   game.parts = createPartDamage();
   game.featLedger = createFeatLedger();
   game.featsUnlocked = 0;
@@ -266,7 +290,7 @@ function autopilotControls() {
     const dx = plane.east - deck.east, dz = plane.north - deck.north;
     const along = dx * sinH + dz * cosH;
     deckDist = Math.hypot(dx, dz);
-    const aimAlong = along > 300 ? -1400 : along + 320;
+    const aimAlong = along > -100 ? -1500 : along + 320;
     target.east = deck.east + sinH * aimAlong;
     target.north = deck.north + cosH * aimAlong;
   }
@@ -277,10 +301,20 @@ function autopilotControls() {
   // deck, flown with firm pitch and roll gains so the profile is actually held.
   // Inside 700 m the profile stops shallowing out and commits to deck
   // height; a pure distance profile orbits the deck forever at 60 m.
-  const wantedAlt = target.gate ? target.alt
+  let wantedAlt = target.gate ? target.alt
     : (dist < 700 ? deck.deckAlt + 2 : clamp(deck.deckAlt - 2 + dist * 0.10, deck.deckAlt - 2, 420));
+  // The demo pilot flies the ILS on final: glideslope altitude and a
+  // localizer correction toward the centreline, like a human would.
+  let ilsRollCorrection = 0;
+  if (!target.gate) {
+    const ils = computeIlsDeviation(plane, deck, game.upgrades);
+    if (ils && ils.rangeAstern < 4500) {
+      wantedAlt = clamp(ils.slopeAlt, deck.deckAlt + 2, 420);
+      ilsRollCorrection = clamp(-ils.localizerError / 650, -0.45, 0.45);
+    }
+  }
   const altError = wantedAlt - plane.alt;
-  const roll = clamp(error * (target.gate ? 1.5 : 2.2), -1, 1);
+  const roll = clamp(error * (target.gate ? 1.5 : 2.2) + ilsRollCorrection, -1, 1);
   const pitch = clamp(altError * (target.gate ? 0.006 : 0.028), -0.85, 0.85);
   const wantedSpeed = target.gate ? 74 : clamp(34 + dist * 0.02, 36, 66);
   const throttleDelta = plane.speed < wantedSpeed ? 1 : (plane.speed > wantedSpeed + 6 ? -1 : 0);
@@ -360,6 +394,8 @@ function updateFlight(dt) {
         awardFeat('first-rescue');
         game.rescuesSaved++;
         game.totalRescuesSaved++;
+        if (game.totalRescuesSaved >= 5) awardFeat('rescues-five');
+        if (game.totalRescuesSaved >= 10) awardFeat('rescues-ten');
         game.score += result.points;
         burstParticles(result.wreck.east, result.wreck.north, 26, '#2ee66b', 44);
         audio.rescueSaved();
@@ -402,6 +438,8 @@ function updateFlight(dt) {
       if (result && result.extinguished) {
         game.firesOut++;
         game.totalFiresOut++;
+        if (game.totalFiresOut >= 3) awardFeat('fires-three');
+        if (game.totalFiresOut >= 6) awardFeat('fires-six');
         game.score += result.points;
         burstParticles(result.front.east, result.front.north,
           Math.max(0, terrainHeightAt(result.front.east, result.front.north)) + 60, '#bfe6ff', 52);
@@ -443,6 +481,8 @@ function updateFlight(dt) {
     if (result.delivered) {
       game.cargoDelivered = true;
       game.totalCargoDelivered++;
+      if (game.totalCargoDelivered >= 3) awardFeat('cargo-three');
+      if (game.totalCargoDelivered >= 6) awardFeat('cargo-six');
       game.score += result.points;
       burstParticles(fallingCrate.east, fallingCrate.north, fallingCrate.alt + 20, '#6fd6ff', 44);
       audio.rescueSaved();
@@ -482,6 +522,30 @@ function updateFlight(dt) {
   deck.east += Math.sin(deck.heading) * deck.speed * dt;
   deck.north += Math.cos(deck.heading) * deck.speed * dt;
 
+  // Rival ghost: Mara races the same gates to the same deck. Her gap
+  // and race position are measured from remaining course distance.
+  const rivalEvent = stepRivalGhost(rival, gates, deck, dt);
+  if (rivalEvent === 'gate' && !game.demo) {
+    showMessage(`🏁 MARA VOSS THREADED GATE ${rival.gatesCleared} — SHE IS HUNTING YOU`, 2.4);
+  }
+  if (rivalEvent === 'finished' && !game.demo) {
+    showMessage('🏁 MARA VOSS IS DOWN ON THE DECK — WIN THE NEXT SORTIE', 3.4);
+  }
+  const playerNextGate = gates.findIndex((gate) => !gate.passed);
+  const race = rivalRaceStatus(
+    rival, plane, playerNextGate === -1 ? gates.length : playerNextGate, gates, deck);
+  game.rivalLabel = race.label;
+  game.rivalPosition = race.position;
+  game.rivalGapMetres = race.gapMetres;
+
+  // Night ILS: needles alive on final (gates clear, deck captured).
+  game.ils = playerNextGate === -1 ? computeIlsDeviation(plane, deck, game.upgrades) : null;
+  if (game.ils) {
+    recordIlsSample(ilsTracker, game.ils);
+    game.ilsQuality = ilsApproachQuality(ilsTracker);
+    if (ilsTracker.bestStreak >= 90) awardFeat('ils-centred');
+  }
+
   // Gate threading: cross the ring plane within its radius, near the centre pays more.
   const nextGate = gates.find((gate) => !gate.passed);
   if (nextGate) {
@@ -494,12 +558,19 @@ function updateFlight(dt) {
       awardFeat('first-gate');
       game.gatesPassed++;
       game.totalGatesPassed++;
+      if (game.totalGatesPassed >= 10) awardFeat('gates-ten');
+      if (game.totalGatesPassed >= 25) awardFeat('gates-twentyfive');
+      if (game.totalGatesPassed >= 54) awardFeat('gates-all');
       game.streak++;
       game.bestStreak = Math.max(game.bestStreak, game.streak);
       const centreBonus = Math.round(120 * (1 - Math.hypot(across, vertical) / nextGate.radius));
-      const points = 300 + centreBonus + game.streak * 40;
+      const splitBonus = scoreGateSplitAgainstRival(rival, nextGate.index, game.upgrades);
+      if (splitBonus > 0) awardFeat('beat-mara-gate');
+      const points = 300 + centreBonus + game.streak * 40 + splitBonus;
       game.score += points;
-      showMessage(`GATE ${game.gatesPassed}/${gates.length} THREADED +${points}`);
+      showMessage(splitBonus > 0
+        ? `GATE ${game.gatesPassed}/${gates.length} — BEAT MARA +${points} (SPLIT +${splitBonus})`
+        : `GATE ${game.gatesPassed}/${gates.length} THREADED +${points}`);
       audio.gateChime();
       burstParticles(nextGate.east, nextGate.north, nextGate.alt, '#ffd34d', 42);
       if (game.gatesPassed === gates.length) {
@@ -521,10 +592,22 @@ function updateFlight(dt) {
       game.landingGrade = grade;
       if (grade.grade === 'S') awardFeat('greased');
       if (grade.grade === 'C') { damagePart(game.parts, 'hull', 10); damagePart(game.parts, 'wing', 6); }
-      const points = 800 + grade.bonusPoints + Math.round(plane.fuel * 4);
+      // Rival win + ILS quality feed the landing score: beat Mara to
+      // the deck, and fly the needles centred, and both pay in points.
+      const rivalWinPoints = scoreSortieWinAgainstRival(rival);
+      if (rivalWinPoints > 0 && !game.demo) {
+        game.rivalSortiesWon++;
+        awardFeat('beat-mara-sortie');
+        if (game.rivalSortiesWon >= 3) awardFeat('beat-mara-thrice');
+      }
+      const ilsBonus = Math.round(game.ilsQuality * 300 * (game.upgrades.ilsamp ? 2 : 1));
+      if (sortie.sky === 'night' && game.ilsQuality > 0) awardFeat('night-landing');
+      const points = 800 + grade.bonusPoints + Math.round(plane.fuel * 4) + rivalWinPoints + ilsBonus;
       game.score += points;
       game.landings++;
       if (game.landings >= 3) awardFeat('all-decks');
+      if (game.landings >= 6) awardFeat('landings-six');
+      if (game.landings >= 9) awardFeat('landings-nine');
       game.debriefLines = buildSortieDebrief({
         gatesPassed: game.gatesPassed, gatesTotal: gates.length,
         rescuesSaved: game.rescuesSaved, rescuesTotal: game.rescuesTotal,
@@ -534,6 +617,10 @@ function updateFlight(dt) {
         fuel: plane.fuel, fuelPlan: planFuelToDeck(plane, deck, game.upgrades),
         parts: game.parts, bestChain: game.bestChain,
         featsUnlocked: game.featsUnlocked,
+        rivalLabel: rivalWinPoints > 0
+          ? `beat Mara Voss to Deck ${deck.name} (+${rivalWinPoints})`
+          : 'Mara Voss reached the deck first',
+        ilsQuality: game.ilsQuality,
       });
       audio.touchdownThump();
       audio.fanfare();
@@ -561,8 +648,9 @@ function updateFlight(dt) {
   }
   game.objectiveText = target.gate
     ? `Gate ${game.gatesPassed + 1} of ${gates.length} — ${distKm} km`
-      + (jobs.length ? ` · ${jobs[0]}` : '')
-    : `Land on Deck ${deck.name} — ${distKm} km · slow, flaps, centreline`;
+      + (jobs.length ? ` · ${jobs[0]}`
+        : game.rivalPosition === 2 ? ` · Mara ${-game.rivalGapMetres} m ahead` : ' · ahead of Mara')
+    : `Land on Deck ${deck.name} — ${distKm} km · fly the ILS needles`;
   audio.updateFlightSound(plane.throttle, plane.speed, game.state === 'flying' || game.state === 'title');
 }
 
@@ -623,6 +711,11 @@ function drawScene(dt) {
   for (const wreck of wrecks) drawWreck(ctx, camera, wreck, game.time, WIDTH, HEIGHT);
   for (const thermal of thermals) drawThermalColumn(ctx, camera, thermal, game.time, WIDTH, HEIGHT);
   drawCarrierDeck(ctx, camera, deck, game.time, WIDTH, HEIGHT);
+  // ILS approach lights chase down the centreline; Mara races in-world.
+  if (gates.every((gate) => gate.passed) || sortie.sky === 'night') {
+    drawIlsApproachLights(ctx, camera, deck, plane, game.time, projectPoint, WIDTH, HEIGHT);
+  }
+  drawRivalGhostAircraft(ctx, camera, rival, game.time, projectPoint, WIDTH, HEIGHT);
   for (const buoy of game.buoys) drawBuoy(ctx, camera, buoy, game.time, WIDTH, HEIGHT);
   for (const drop of waterDrops) drawWaterDrop(ctx, camera, drop, game.time, projectPoint, WIDTH, HEIGHT);
   if (fallingCrate) drawFallingCrate(ctx, camera, fallingCrate, projectPoint, WIDTH, HEIGHT);
@@ -679,9 +772,10 @@ function handleKeys() {
   } else if (game.state === 'flying' && game.demo) {
     if (input.wasPressed('enter')) { game.demo = false; showMessage('YOU HAVE THE STICK'); }
   } else if (game.state === 'upgrade') {
-    for (let i = 0; i < 3; i++) {
+    const offered = offeredRefits(game.upgrades, game.sortieIndex);
+    for (let i = 0; i < offered.length; i++) {
       if (input.wasPressed(String(i + 1))) {
-        const upgrade = ['tank', 'hull', 'gyro'][i];
+        const upgrade = offered[i].id;
         game.upgrades[upgrade] = true;
         if (upgrade === 'hull') plane.hull = 100;
         startSortie(game.sortieIndex + 1, true);
@@ -708,7 +802,8 @@ function frame(now) {
   drawScene(dt);
   if (game.state === 'flying' || game.state === 'paused') {
     drawTopHud(ctx, plane, game, WIDTH);
-    drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, WIDTH, HEIGHT, fireFronts, cargoRun);
+    if (game.ils) drawIlsNeedles(ctx, game.ils, deck.name, WIDTH, HEIGHT);
+    drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, WIDTH, HEIGHT, fireFronts, cargoRun, rival);
     drawWarnings(ctx, plane, game, WIDTH, HEIGHT);
     if (game.demo) {
       ctx.fillStyle = 'rgba(8,20,30,0.7)';

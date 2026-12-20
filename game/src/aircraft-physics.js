@@ -31,13 +31,13 @@ export function stepAircraft(plane, controls, weather, upgrades, dt) {
   plane.heading += turnRate * dt;
 
   // Energy: thrust pushes speed up, drag and climbing pull it down, diving pays back.
-  const thrust = plane.throttle * 30;
+  const thrust = plane.throttle * 30 * (upgrades.prop ? 1.12 : 1);
   const drag = 0.0042 * plane.speed * plane.speed + (plane.flaps ? 3.2 : 0);
   const gravityAlongPath = -Math.sin(plane.pitch) * 21;
   plane.speed = clamp(plane.speed + (thrust - drag + gravityAlongPath) * dt, 0, 118);
 
   // Lift: below stall speed the wing quits and the nose drops whether you like it.
-  const stallSpeed = plane.flaps ? 30 : 38;
+  const stallSpeed = plane.flaps ? (upgrades.flaps ? 25 : 30) : (upgrades.flaps ? 34 : 38);
   plane.stallWarning = plane.speed < stallSpeed + 7 && plane.alt > 60;
   const liftFactor = clamp((plane.speed - stallSpeed * 0.55) / stallSpeed, 0, 1);
   let climb = Math.sin(plane.pitch) * plane.speed * liftFactor;

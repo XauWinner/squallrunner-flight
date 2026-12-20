@@ -2,8 +2,9 @@
 // One job: everything read at a glance. Altitude, speed, heading and fuel live
 // ONLY on the lit panel gauges (render-aircraft.js); up here there is just a
 // compass ribbon, the objective pill with its steering arrow, one score chip
-// (gates/rescues/fires/cargo), one systems chip (buoys, water tank gauge,
-// winch state and swing, thermal chain), the radar scope and warnings.
+// (gates/rescues/fires/cargo plus the Mara Voss rival-ghost gap and race
+// position), one systems chip (buoys, water tank gauge, winch state and
+// swing, thermal chain), the radar scope with Mara's crimson blip, warnings.
 
 export function drawTopHud(ctx, plane, game, width) {
   const headingDeg = Math.round(((plane.heading * 180 / Math.PI) % 360 + 360) % 360);
@@ -59,9 +60,9 @@ export function drawTopHud(ctx, plane, game, width) {
 
   // Score chip, top left: sortie, score, and all four jobs in two lines.
   ctx.fillStyle = 'rgba(8,20,30,0.55)';
-  roundRect(ctx, 14, 14, 248, 96, 10); ctx.fill();
+  roundRect(ctx, 14, 14, 292, 118, 10); ctx.fill();
   ctx.strokeStyle = 'rgba(140,220,255,0.4)'; ctx.lineWidth = 1.3;
-  roundRect(ctx, 14, 14, 248, 96, 10); ctx.stroke();
+  roundRect(ctx, 14, 14, 292, 118, 10); ctx.stroke();
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(160,225,255,0.92)';
   ctx.font = '700 11.5px system-ui, sans-serif';
@@ -74,6 +75,10 @@ export function drawTopHud(ctx, plane, game, width) {
   ctx.fillText(`GATES ${game.gatesPassed}/${game.gatesTotal} · RESCUES ${game.rescuesSaved}/${game.rescuesTotal}`, 26, 80);
   ctx.fillStyle = 'rgba(255,170,110,0.95)';
   ctx.fillText(`🔥 FIRES OUT ${game.firesOut}/${game.firesTotal} · 📦 CARGO ${game.cargoDelivered ? 'DELIVERED ✓' : game.cargoState.toUpperCase()}`, 26, 100);
+  // Rival ghost race line: position + measured gap to Mara Voss.
+  ctx.fillStyle = game.rivalPosition === 1 ? 'rgba(120,255,170,0.97)' : 'rgba(255,120,130,0.97)';
+  ctx.font = '800 12.5px system-ui, sans-serif';
+  ctx.fillText(`🏁 ${game.rivalLabel || 'RIVAL GHOST — MARA VOSS'}`, 26, 121);
 
   // Systems chip, top right: buoys, water tank gauge, winch, chain.
   ctx.fillStyle = 'rgba(8,20,30,0.55)';
@@ -120,7 +125,7 @@ export function drawTopHud(ctx, plane, game, width) {
     ctx.fillText(`THERMAL CHAIN ×${game.chainCount} · ${Math.ceil(game.chainTimer)}s`, width - 250, 80);
   } else {
     ctx.fillStyle = 'rgba(200,230,245,0.85)';
-    ctx.fillText(`WIND ${game.windKnots} KT · FEATS ${game.featsUnlocked}/8`, width - 250, 80);
+    ctx.fillText(`WIND ${game.windKnots} KT · FEATS ${game.featsUnlocked}/24`, width - 250, 80);
   }
   ctx.fillStyle = 'rgba(200,230,245,0.8)';
   ctx.font = '600 11.5px system-ui, sans-serif';
@@ -147,7 +152,7 @@ export function compassPoint(deg) {
   return points[Math.round(deg / 45) % 8];
 }
 
-export function drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, width, height, fireFronts = [], cargoRun = null) {
+export function drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, width, height, fireFronts = [], cargoRun = null, rival = null) {
   const cx = width - 86, cy = height - 196, radius = 64;
   ctx.fillStyle = 'rgba(6,22,26,0.7)';
   ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill();
@@ -203,6 +208,18 @@ export function drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, width,
       ctx.fillStyle = '#ffb347';
       ctx.fillRect(cx2 - 3.4, cy2 - 3.4, 6.8, 6.8);
     }
+  }
+  if (rival && !rival.finished) {
+    // Mara Voss: crimson blip with a ring, so the chase is on the scope.
+    const [rx, ry] = plot(rival.east, rival.north);
+    ctx.fillStyle = '#ff4650';
+    ctx.beginPath(); ctx.arc(rx, ry, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,70,80,0.8)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(rx, ry, 9.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,180,188,0.95)';
+    ctx.font = '700 9.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MARA', rx, ry - 13);
   }
   const [deckX, deckY] = plot(deck.east, deck.north);
   ctx.fillStyle = '#ff8c42';

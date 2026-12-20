@@ -4,9 +4,10 @@
 // smoking fire front, and release (X again) — the water mass falls with the
 // aircraft's velocity, drifts with the squall wind, and lands as a soaking
 // ellipse. A direct hit drowns the front; a near miss only knocks it back,
-// so a second scoop run finishes the job. Six fronts burn across the
-// campaign, two per sortie, and every one is placed on real pine slopes
-// beside the gate line so the detour is a decision, not a commute.
+// so a second scoop run finishes the job. Eighteen fronts burn across
+// the 9-sortie campaign, two per sortie, reigniting each round as the
+// squall drives embers back into the pines, and every one is placed on
+// real pine slopes beside the gate line so the detour is a decision.
 
 export const FIRE_FRONT_RADIUS = 270;      // metres of burning slope per front
 export const SCOOP_MAX_ALTITUDE = 78;      // skim height: above this the scoop drinks air
@@ -16,7 +17,8 @@ export const WATER_NEAR_POINTS = 220;      // a front knocked back, still smokin
 
 // Two fronts per sortie, named like the coast guard names them on the radio.
 // Positions sit on land (verified against terrainHeightAt) near the course.
-export const FIRE_FRONTS_BY_SORTIE = [
+// Each round the same slopes reignite under a new radio name.
+const FIRE_COURSES = [
   [
     { name: 'Gullpoint Pines', east: 350, north: 950 },
     { name: 'West Ridge', east: -1500, north: 400 },
@@ -30,6 +32,14 @@ export const FIRE_FRONTS_BY_SORTIE = [
     { name: 'Ember Shore', east: -1800, north: 800 },
   ],
 ];
+const FIRE_ROUND_NAMES = [
+  ['Gullpoint Pines', 'West Ridge', 'Harbour Heights', 'Town Island Crown', 'Volcano Shoulder', 'Ember Shore'],
+  ['Gullpoint Reignition', 'West Ridge Crown Fire', 'Harbour Heights II', 'Town Island Roofline', 'Volcano Shoulder II', 'Ember Shore II'],
+  ['Gullpoint Night Fire', 'West Ridge Inferno', 'Harbour Heights Night', 'Town Island Crown II', 'Volcano Shoulder III', 'Ember Shore Finale'],
+];
+export const FIRE_FRONTS_BY_SORTIE = [0, 1, 2].flatMap((round) =>
+  FIRE_COURSES.map((fronts, course) =>
+    fronts.map((front, i) => ({ ...front, name: FIRE_ROUND_NAMES[round][course * 2 + i] }))));
 
 export function buildFireFronts(sortieIndex) {
   return FIRE_FRONTS_BY_SORTIE[sortieIndex].map((front, index) => ({
@@ -43,8 +53,8 @@ export function buildFireFronts(sortieIndex) {
 }
 
 // The belly tank: 0 empty .. 1 full, plus scoop state for the HUD gauge.
-export function createWaterTank() {
-  return { level: 0, scooping: false, scoopTimer: 0, dropsReleased: 0, scoopsCompleted: 0 };
+export function createWaterTank(fillSeconds = SCOOP_FILL_SECONDS) {
+  return { level: 0, scooping: false, scoopTimer: 0, dropsReleased: 0, scoopsCompleted: 0, fillSeconds };
 }
 
 // Can the scoop drink here? Low over open water, fast enough to stay on the
@@ -67,7 +77,7 @@ export function stepScoop(tank, plane, groundBelow, dt) {
     return 'scoop-broken';
   }
   tank.scoopTimer += dt;
-  tank.level = Math.min(1, tank.scoopTimer / SCOOP_FILL_SECONDS);
+  tank.level = Math.min(1, tank.scoopTimer / (tank.fillSeconds || SCOOP_FILL_SECONDS));
   // Drag of the scoop in the water: the price of a free tankful.
   plane.speed = Math.max(30, plane.speed - dt * 3.2);
   if (tank.level >= 1) {

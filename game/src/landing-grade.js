@@ -9,6 +9,8 @@
 
 export const LANDING_GRADES = ['S', 'A', 'B', 'C'];
 export const AIRCRAFT_PARTS = ['prop', 'wing', 'hull', 'scoop', 'winch'];
+// 24 feats across the 9-sortie campaign: firsts, counts, the Mara Voss
+// duel, and the night ILS. Every one is wired to a measured event.
 export const FEAT_DEFINITIONS = [
   { id: 'first-gate', name: 'First Thread', text: 'Thread your first storm gate' },
   { id: 'first-rescue', name: 'Crew Saved', text: 'Splash a buoy inside a wreck ring' },
@@ -18,6 +20,22 @@ export const FEAT_DEFINITIONS = [
   { id: 'chain-three', name: 'Thermal Surfer', text: 'Chain three thermals in a row' },
   { id: 'greased', name: 'Greased It', text: 'Earn an S-grade deck landing' },
   { id: 'all-decks', name: 'Three Decks', text: 'Land on KESTREL, OSPREY and MERLIN' },
+  { id: 'beat-mara-gate', name: 'First Split', text: 'Beat Mara Voss to a storm gate' },
+  { id: 'beat-mara-sortie', name: 'Ghost Beaten', text: 'Beat Mara Voss to the deck' },
+  { id: 'beat-mara-thrice', name: 'Crimson Shadow', text: 'Beat Mara to the deck three times' },
+  { id: 'ils-centred', name: 'Needles Centred', text: 'Hold a centred, on-slope ILS approach' },
+  { id: 'night-landing', name: 'Night Trap', text: 'Land on a deck at night on the ILS' },
+  { id: 'gates-ten', name: 'Gate Runner', text: 'Thread 10 storm gates in the campaign' },
+  { id: 'gates-twentyfive', name: 'Squall Threader', text: 'Thread 25 storm gates in the campaign' },
+  { id: 'gates-all', name: 'All 54 Gates', text: 'Thread every storm gate of the campaign' },
+  { id: 'rescues-five', name: 'Lifeboat Wings', text: 'Save 5 wreck crews' },
+  { id: 'rescues-ten', name: 'Coast Guardian', text: 'Save 10 wreck crews' },
+  { id: 'fires-three', name: 'Water Bomber', text: 'Drown 3 fire fronts' },
+  { id: 'fires-six', name: 'Rain Maker', text: 'Drown 6 fire fronts' },
+  { id: 'cargo-three', name: 'Winch Hand', text: 'Deliver 3 crates to their rings' },
+  { id: 'cargo-six', name: 'Sling Master', text: 'Deliver 6 crates to their rings' },
+  { id: 'landings-six', name: 'Deck Regular', text: 'Catch 6 deck landings' },
+  { id: 'landings-nine', name: 'Squall Master', text: 'Catch all 9 deck landings' },
 ];
 
 // Grade a touchdown from the numbers at the moment of contact. S is a
@@ -112,6 +130,8 @@ export function buildSortieDebrief(facts) {
   const lines = [];
   lines.push(`Gates threaded ${facts.gatesPassed}/${facts.gatesTotal} · rescues ${facts.rescuesSaved}/${facts.rescuesTotal}`);
   lines.push(`Fire fronts drowned ${facts.firesOut}/${facts.firesTotal} · cargo ${facts.cargoDelivered ? 'delivered' : 'not delivered'}`);
+  if (facts.rivalLabel) lines.push(`Rival ghost: ${facts.rivalLabel}`);
+  if (facts.ilsQuality > 0) lines.push(`Night ILS approach quality ${Math.round(facts.ilsQuality * 100)}% centred/on-slope`);
   if (facts.landingGrade) {
     lines.push(`Deck ${facts.deckName} landing grade ${facts.landingGrade.grade} (${facts.landingGrade.score}/100) — ${facts.landingGrade.verdict}`);
   }

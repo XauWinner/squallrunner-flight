@@ -8,13 +8,15 @@
 import { terrainHeightAt, terrainKindAt, TERRAIN_COLOURS, boatPositionAt, VOLCANO } from './world-terrain.js';
 import { roundRect } from './hud-instruments.js';
 
-// Three sorties, three lights: dawn gold over the home island, blue-hour
-// storm light over the harbour, dusk fire over the volcano. Each sky carries
-// a mid band and a horizon glow colour so the gradient is a place, not a wash.
+// Four lights over nine sorties: dawn gold, blue-hour storm, dusk fire,
+// and true night for the ILS rounds — moonlit sea, dark coast, lit deck.
+// Each sky carries a mid band and a horizon glow so the gradient is a
+// place, not a wash.
 export const SKY_STYLES = {
   day:    { name: 'dawn', top: '#1d4e7a', mid: '#5d94bd', horizon: '#f2c98a', glow: 'rgba(255,176,92,', fog: [206, 196, 176], sun: '#ffe9b0', sunAlt: 0.3, sea: [20, 78, 108] },
   squall: { name: 'blue-hour', top: '#14283f', mid: '#33506e', horizon: '#c98a5e', glow: 'rgba(255,150,80,', fog: [128, 140, 160], sun: '#ffb877', sunAlt: 0.16, sea: [13, 52, 80] },
   dusk:   { name: 'dusk', top: '#23204a', mid: '#5a3a63', horizon: '#f08a4e', glow: 'rgba(255,120,60,', fog: [196, 128, 104], sun: '#ffb347', sunAlt: 0.08, sea: [24, 50, 82] },
+  night:  { name: 'night', top: '#050b18', mid: '#10233c', horizon: '#2c4a66', glow: 'rgba(140,190,255,', fog: [42, 62, 84], sun: '#e8f2ff', sunAlt: 0.42, sea: [6, 26, 44] },
 };
 
 export function makeCamera(plane, mode) {
