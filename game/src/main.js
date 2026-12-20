@@ -1,11 +1,30 @@
 // main.js — SQUALLRUNNER game loop: states, scoring, weather, particles, demo.
 // One job: wire the modules together. Title attract mode flies itself behind
-// the menu; the campaign runs 3 sorties with carry-over fuel, hull, score and
-// one refit choice after each deck landing. Between gates, wrecked boats
-// flare for a buoy drop; thermals chain for multiplied bonuses; a squall
-// cell travels the coast and shakes whoever flies through it. D is the demo.
+// the menu; the campaign runs 3 sorties (dawn, blue-hour, dusk) with
+// carry-over fuel, hull, score, per-part damage and feats, and one refit
+// choice after each graded deck landing. Between gates the pilot works:
+// buoy drops to flaring wrecks (SPACE), scoop-and-drop water bombing on
+// burning pine fronts (X), underslung crate delivery on the winch (V), and
+// thermal chaining. A squall cell travels the coast and shakes whoever
+// flies through it. D is the demo; the demo pilot also scoops, drops water
+// and snatches cargo when the line is right.
 
-import { buildHarbourTown, buildPineForest, LANDMARKS, HARBOUR, BOATS, FLOCKS } from './world-terrain.js';
+import { buildHarbourTown, buildPineForest, terrainHeightAt, LANDMARKS, HARBOUR, BOATS, FLOCKS } from './world-terrain.js';
+import {
+  buildFireFronts, createWaterTank, scoopReadiness, stepScoop, releaseWaterDrop,
+  stepWaterDrop, scoreWaterSplash, predictWaterSplash, nearestBurningFront,
+} from './fire-suppression.js';
+import {
+  buildCargoRun, createWinch, toggleWinchCable, stepWinchPendulum, tryWinchPickup,
+  releaseCargoCrate, stepFallingCrate, scoreCargoDelivery, swingAmount, cargoDragPenalty,
+} from './cargo-winch.js';
+import {
+  gradeDeckLanding, createPartDamage, damagePart, planFuelToDeck,
+  createFeatLedger, unlockFeat, featCount, buildSortieDebrief,
+} from './landing-grade.js';
+import {
+  drawFireFront, drawWaterDrop, drawScoopSpray, drawCargoRun, drawSlungCrate, drawFallingCrate,
+} from './render-systems.js';
 import { SORTIES, BUOYS_PER_SORTIE, buildGateCourse, buildThermals, buildRescues } from './missions-gates.js';
 import { createAircraft, stepAircraft, checkDeckLanding, angleWrap, clamp } from './aircraft-physics.js';
 import {
@@ -49,9 +68,16 @@ const game = {
   rescuesSaved: 0, rescuesTotal: 3, totalRescuesSaved: 0, buoysLeft: BUOYS_PER_SORTIE,
   chainCount: 0, chainTimer: 0, bestChain: 0, inSquallCell: false,
   particles: [], lightning: 0, buoys: [],
+  firesOut: 0, firesTotal: 2, totalFiresOut: 0, tankLevel: 0, scooping: false,
+  cargoState: 'waiting', cargoDelivered: false, totalCargoDelivered: 0,
+  winchOut: false, carrying: false, swingMetres: 0,
+  landingGrade: null, debriefLines: [], featsUnlocked: 0, fuelPlan: null,
+  parts: createPartDamage(), featLedger: createFeatLedger(),
 };
 let plane, gates, thermals, wrecks, deck, sortie, sky;
 let chain = createChain();
+let fireFronts = [], waterTank = createWaterTank(), waterDrops = [];
+let cargoRun = null, winch = createWinch(), fallingCrate = null;
 
 function startSortie(index, keepCarryOver) {
   sortie = SORTIES[index];
@@ -64,8 +90,24 @@ function startSortie(index, keepCarryOver) {
   gates = buildGateCourse(sortie);
   thermals = buildThermals(sortie);
   wrecks = buildRescues(sortie);
+  fireFronts = buildFireFronts(index);
+  waterTank = createWaterTank();
+  waterDrops = [];
+  cargoRun = buildCargoRun(index);
+  winch = createWinch();
+  fallingCrate = null;
   chain = createChain();
   game.buoys = [];
+  game.firesOut = 0;
+  game.firesTotal = fireFronts.length;
+  game.tankLevel = 0;
+  game.scooping = false;
+  game.cargoState = 'waiting';
+  game.cargoDelivered = false;
+  game.winchOut = false;
+  game.carrying = false;
+  game.swingMetres = 0;
+  game.landingGrade = null;
   game.buoysLeft = BUOYS_PER_SORTIE;
   game.rescuesSaved = 0;
   game.rescuesTotal = wrecks.length;
@@ -89,8 +131,22 @@ function startCampaign() {
   game.score = 0; game.totalGatesPassed = 0; game.landings = 0;
   game.streak = 0; game.bestStreak = 0; game.upgrades = {};
   game.totalRescuesSaved = 0; game.bestChain = 0;
+  game.totalFiresOut = 0; game.totalCargoDelivered = 0;
+  game.parts = createPartDamage();
+  game.featLedger = createFeatLedger();
+  game.featsUnlocked = 0;
+  game.debriefLines = [];
   startSortie(0, false);
   game.state = 'briefing';
+}
+
+function awardFeat(featId) {
+  const feat = unlockFeat(game.featLedger, featId);
+  if (feat) {
+    game.featsUnlocked = featCount(game.featLedger);
+    if (!game.demo) showMessage(`FEAT — ${feat.name}: ${feat.text}`, 3.6);
+    audio.gateChime();
+  }
 }
 
 // Attract mode behind the title: sortie 1 flown by the autopilot.
@@ -117,6 +173,57 @@ function releaseBuoy() {
   game.buoys.push(dropBuoy(plane));
   audio.buoyDrop();
   if (!game.demo) showMessage(`BUOY AWAY — ${game.buoysLeft} LEFT`, 1.8);
+}
+
+// X is the water-bomber key: empty tank + low over the sea starts the
+// scoop; a full tank releases the drop. One key, the tank state decides.
+function pressWaterKey() {
+  if (waterTank.level > 0.55) {
+    waterDrops.push(releaseWaterDrop(plane, waterTank));
+    audio.buoyDrop();
+    if (!game.demo) showMessage('WATER AWAY — SOAK THE FRONT', 2);
+    return;
+  }
+  if (waterTank.scooping) {
+    waterTank.scooping = false;
+    if (!game.demo) showMessage('SCOOP RAISED', 1.6);
+    return;
+  }
+  const ground = Math.max(0, terrainHeightAt(plane.east, plane.north));
+  const readiness = scoopReadiness(plane, ground);
+  if (readiness === 'ready') {
+    waterTank.scooping = true;
+    waterTank.scoopTimer = waterTank.level * 2.4;
+    if (!game.demo) showMessage('SCOOP DOWN — HOLD HER ON THE STEP', 2.2);
+  } else if (!game.demo) {
+    const hints = {
+      'over-land': 'SCOOP NEEDS OPEN SEA — X LOW OVER WATER',
+      'too-high': 'TOO HIGH TO SCOOP — SKIM THE SEA, THEN X',
+      'too-slow': 'TOO SLOW TO SCOOP — SPEED UP, THEN X',
+      'too-fast': 'TOO FAST TO SCOOP — EASE OFF, THEN X',
+    };
+    showMessage(hints[readiness], 2.4);
+  }
+}
+
+// V is the winch key: cable out to snatch the crate, V again over the drop
+// ring to release it. Releasing while swinging throws the crate wide.
+function pressWinchKey() {
+  if (winch.carrying) {
+    fallingCrate = releaseCargoCrate(winch, cargoRun, plane);
+    game.carrying = false;
+    game.cargoState = 'falling';
+    audio.buoyDrop();
+    if (!game.demo) showMessage('CRATE AWAY — WATCH THE RING', 2.2);
+    return;
+  }
+  const result = toggleWinchCable(winch);
+  game.winchOut = winch.cableOut;
+  if (!game.demo) {
+    showMessage(result === 'cable-out'
+      ? 'WINCH CABLE OUT — FLY THE HOOK OVER THE CRATE, LOW & SLOW'
+      : 'WINCH CABLE IN', 2.6);
+  }
 }
 
 // Nearest unsaved wreck close enough to be worth an aim marker.
@@ -221,6 +328,7 @@ function updateFlight(dt) {
   game.chainTimer = chain.timer;
   if (plane.inThermal && !wasInThermal) {
     const caught = catchThermal(chain);
+    if (caught.count >= 3) awardFeat('chain-three');
     game.chainCount = chain.count;
     game.chainTimer = chain.timer;
     game.bestChain = Math.max(game.bestChain, chain.best);
@@ -249,6 +357,7 @@ function updateFlight(dt) {
       const result = scoreSplash(buoy, wrecks);
       if (result) {
         result.wreck.saved = true;
+        awardFeat('first-rescue');
         game.rescuesSaved++;
         game.totalRescuesSaved++;
         game.score += result.points;
@@ -265,9 +374,94 @@ function updateFlight(dt) {
     }
   }
   game.buoys = game.buoys.filter((buoy) => buoy.falling || buoy.splashAge < 14);
+  // Fire suppression: scoop fills on the step, drops fall and soak fronts.
+  const groundHere = Math.max(0, terrainHeightAt(plane.east, plane.north));
+  const scoopEvent = stepScoop(waterTank, plane, groundHere, dt);
+  if (scoopEvent === 'filled') {
+    awardFeat('first-scoop');
+    if (!game.demo) showMessage('TANK FULL — CLIMB TO THE FIRE FRONT, X DROPS', 2.8);
+    audio.thermalRise(1);
+  } else if (scoopEvent === 'scoop-broken' && !game.demo) {
+    showMessage('SCOOP BROKE THE SURFACE — TANK PART FULL', 2.2);
+    damagePart(game.parts, 'scoop', 4);
+  }
+  game.tankLevel = waterTank.level;
+  game.scooping = waterTank.scooping;
+  if (game.demo && waterTank.level > 0.55) {
+    const nearFire = nearestBurningFront(fireFronts, plane, 1700);
+    if (nearFire) {
+      const aim = predictWaterSplash(plane, wind, terrainHeightAt);
+      if (Math.hypot(aim.east - nearFire.front.east, aim.north - nearFire.front.north) < nearFire.front.radius * 0.8) {
+        pressWaterKey();
+      }
+    }
+  }
+  for (const drop of waterDrops) {
+    if (stepWaterDrop(drop, wind, terrainHeightAt, dt) === 'splash') {
+      const result = scoreWaterSplash(drop, fireFronts);
+      if (result && result.extinguished) {
+        game.firesOut++;
+        game.totalFiresOut++;
+        game.score += result.points;
+        burstParticles(result.front.east, result.front.north,
+          Math.max(0, terrainHeightAt(result.front.east, result.front.north)) + 60, '#bfe6ff', 52);
+        audio.rescueSaved();
+        awardFeat('first-fire');
+        if (!game.demo) showMessage(`FIRE OUT AT ${result.front.name.toUpperCase()} +${result.points} — ${game.firesOut}/${game.firesTotal} FRONTS`, 3.6);
+      } else if (result) {
+        game.score += result.points;
+        if (!game.demo) showMessage(`FRONT KNOCKED BACK +${result.points} — SCOOP AGAIN AND FINISH IT`, 3);
+      } else if (!game.demo) {
+        showMessage('WATER MISSED THE FRONT — LEAD THE SMOKE', 2.4);
+      }
+    }
+  }
+  waterDrops = waterDrops.filter((drop) => drop.falling || drop.splashAge < 3);
+  // Cargo winch: pendulum swing, snatch pickup, drag, delivery scoring.
+  stepWinchPendulum(winch, plane, wind, dt);
+  game.swingMetres = Math.round(swingAmount(winch));
+  if (winch.carrying) {
+    const penalty = cargoDragPenalty(winch);
+    plane.speed = Math.max(30, plane.speed - penalty.speedBleedPerSecond * dt);
+  }
+  if (winch.cableOut && !winch.carrying && cargoRun.crate.state === 'waiting') {
+    if (tryWinchPickup(winch, cargoRun, plane) === 'picked-up') {
+      game.carrying = true;
+      game.cargoState = 'slung';
+      audio.gateChime();
+      if (!game.demo) showMessage(`CRATE SNATCHED — STEADY THE SWING, DELIVER TO ${cargoRun.dropZone.label}`, 3.4);
+    }
+  }
+  if (game.demo && winch.carrying) {
+    const zone = cargoRun.dropZone;
+    if (Math.hypot(plane.east - zone.east, plane.north - zone.north) < zone.radius * 0.7
+      && swingAmount(winch) < 26) pressWinchKey();
+  }
+  if (fallingCrate && stepFallingCrate(fallingCrate, wind, terrainHeightAt, dt) === 'landed') {
+    const result = scoreCargoDelivery(fallingCrate, cargoRun);
+    game.cargoState = cargoRun.crate.state;
+    if (result.delivered) {
+      game.cargoDelivered = true;
+      game.totalCargoDelivered++;
+      game.score += result.points;
+      burstParticles(fallingCrate.east, fallingCrate.north, fallingCrate.alt + 20, '#6fd6ff', 44);
+      audio.rescueSaved();
+      awardFeat('first-cargo');
+      if (!game.demo) showMessage(result.draggedIn
+        ? `CRATE DRAGGED IN +${result.points} — ${Math.round(result.dist)} M FROM THE MARK`
+        : `CRATE ON THE MARK +${result.points} — ${Math.round(result.dist)} M OUT`, 3.6);
+    } else if (!game.demo) {
+      showMessage(`CRATE LOST ${Math.round(result.dist)} M WIDE — SETTLE THE SWING FIRST`, 3.2);
+      damagePart(game.parts, 'winch', 6);
+    }
+  }
+  game.fuelPlan = planFuelToDeck(plane, deck, game.upgrades);
   for (const event of events) {
     if (event === 'hard-impact') {
       showMessage('HARD IMPACT — HULL DAMAGE');
+      damagePart(game.parts, 'hull', 22);
+      damagePart(game.parts, 'wing', 12);
+      damagePart(game.parts, 'prop', 8);
       audio.crashCrunch();
       burstParticles(plane.east, plane.north, plane.alt, '#ffb347', 26);
       game.streak = 0;
@@ -297,6 +491,7 @@ function updateFlight(dt) {
     const vertical = plane.alt - nextGate.alt;
     if (Math.abs(along) < 26 && Math.hypot(across, vertical) < nextGate.radius) {
       nextGate.passed = true;
+      awardFeat('first-gate');
       game.gatesPassed++;
       game.totalGatesPassed++;
       game.streak++;
@@ -315,10 +510,31 @@ function updateFlight(dt) {
     // All gates clear: the deck landing decides the sortie.
     game.deckState = checkDeckLanding(plane, deck);
     if (game.deckState === 'touchdown') {
-      const gentle = Math.max(0, 13 + plane.verticalSpeed);
-      const points = 800 + Math.round(gentle * 45) + Math.round(plane.fuel * 4);
+      const sinH = Math.sin(deck.heading), cosH = Math.cos(deck.heading);
+      const centrelineError = Math.abs((plane.east - deck.east) * cosH - (plane.north - deck.north) * sinH);
+      const grade = gradeDeckLanding({
+        sinkRate: Math.max(0, -plane.verticalSpeed),
+        centrelineError,
+        speed: plane.speed,
+        headingErrorDeg: Math.abs(angleWrap(plane.heading - deck.heading)) * 180 / Math.PI,
+      });
+      game.landingGrade = grade;
+      if (grade.grade === 'S') awardFeat('greased');
+      if (grade.grade === 'C') { damagePart(game.parts, 'hull', 10); damagePart(game.parts, 'wing', 6); }
+      const points = 800 + grade.bonusPoints + Math.round(plane.fuel * 4);
       game.score += points;
       game.landings++;
+      if (game.landings >= 3) awardFeat('all-decks');
+      game.debriefLines = buildSortieDebrief({
+        gatesPassed: game.gatesPassed, gatesTotal: gates.length,
+        rescuesSaved: game.rescuesSaved, rescuesTotal: game.rescuesTotal,
+        firesOut: game.firesOut, firesTotal: game.firesTotal,
+        cargoDelivered: game.cargoDelivered,
+        deckName: deck.name, landingGrade: grade,
+        fuel: plane.fuel, fuelPlan: planFuelToDeck(plane, deck, game.upgrades),
+        parts: game.parts, bestChain: game.bestChain,
+        featsUnlocked: game.featsUnlocked,
+      });
       audio.touchdownThump();
       audio.fanfare();
       burstParticles(plane.east, plane.north, deck.deckAlt + 12, '#2ee66b', 50);
@@ -334,9 +550,18 @@ function updateFlight(dt) {
   game.targetRelativeBearing = angleWrap(bearing - plane.heading);
   const distKm = (Math.hypot(target.east - plane.east, target.north - plane.north) / 1000).toFixed(1);
   const nearWreck = nearestWreck(1700);
+  const nearFire = nearestBurningFront(fireFronts, plane, 2600);
+  const jobs = [];
+  if (nearWreck && game.buoysLeft > 0) jobs.push('SOS near — SPACE buoy');
+  if (nearFire) jobs.push(waterTank.level > 0.55 ? 'FIRE near — X drops water' : 'FIRE near — scoop sea (X low)');
+  if (winch.carrying) jobs.push(`crate slung, swing ${game.swingMetres} m — V over ring`);
+  else if (cargoRun.crate.state === 'waiting'
+    && Math.hypot(plane.east - cargoRun.crate.east, plane.north - cargoRun.crate.north) < 2400) {
+    jobs.push('crate near — V winch, low & slow');
+  }
   game.objectiveText = target.gate
     ? `Gate ${game.gatesPassed + 1} of ${gates.length} — ${distKm} km`
-      + (nearWreck && game.buoysLeft > 0 ? ' · SOS flare near — SPACE drops a buoy' : '')
+      + (jobs.length ? ` · ${jobs[0]}` : '')
     : `Land on Deck ${deck.name} — ${distKm} km · slow, flaps, centreline`;
   audio.updateFlightSound(plane.throttle, plane.speed, game.state === 'flying' || game.state === 'title');
 }
@@ -393,10 +618,23 @@ function drawScene(dt) {
   drawTerrain(ctx, camera, sky, game.time, WIDTH, HEIGHT);
   drawSquallCell(ctx, camera, squallCellAt(game.time), game.time, WIDTH, HEIGHT);
   drawProps(ctx, camera, world, sky, game.time, WIDTH, HEIGHT);
+  for (const front of fireFronts) drawFireFront(ctx, camera, front, game.time, projectPoint, WIDTH, HEIGHT);
+  drawCargoRun(ctx, camera, cargoRun, winch, plane, game.time, projectPoint, WIDTH, HEIGHT);
   for (const wreck of wrecks) drawWreck(ctx, camera, wreck, game.time, WIDTH, HEIGHT);
   for (const thermal of thermals) drawThermalColumn(ctx, camera, thermal, game.time, WIDTH, HEIGHT);
   drawCarrierDeck(ctx, camera, deck, game.time, WIDTH, HEIGHT);
   for (const buoy of game.buoys) drawBuoy(ctx, camera, buoy, game.time, WIDTH, HEIGHT);
+  for (const drop of waterDrops) drawWaterDrop(ctx, camera, drop, game.time, projectPoint, WIDTH, HEIGHT);
+  if (fallingCrate) drawFallingCrate(ctx, camera, fallingCrate, projectPoint, WIDTH, HEIGHT);
+  // Fire aim marker: where the water would land, green over a burning front.
+  if (game.state === 'flying' && waterTank.level > 0.55) {
+    const nearFire = nearestBurningFront(fireFronts, plane, 3200);
+    if (nearFire) {
+      const aim = predictWaterSplash(plane, currentWind(), terrainHeightAt);
+      const inFront = Math.hypot(aim.east - nearFire.front.east, aim.north - nearFire.front.north) <= nearFire.front.radius;
+      drawAimMarker(ctx, camera, aim, inFront, WIDTH, HEIGHT);
+    }
+  }
   // Aim marker: where a buoy dropped now would splash, green inside a ring.
   if (game.state === 'flying' && game.buoysLeft > 0) {
     const near = nearestWreck(1900);
@@ -412,7 +650,9 @@ function drawScene(dt) {
   });
   drawParticles(camera);
   drawRainAndLightning(dt);
+  if (waterTank.scooping) drawScoopSpray(ctx, plane, game.time, WIDTH, HEIGHT);
   drawAircraft(ctx, plane, game.time, WIDTH, HEIGHT, game.cockpitMode);
+  if (!game.cockpitMode) drawSlungCrate(ctx, plane, winch, game.time, WIDTH, HEIGHT);
   drawInstrumentPanel(ctx, plane, WIDTH, HEIGHT, game.cockpitMode);
 }
 
@@ -426,6 +666,8 @@ function handleKeys() {
   if ((input.wasPressed(' ') || input.wasPressed('b')) && game.state === 'flying' && !game.demo) {
     releaseBuoy();
   }
+  if (input.wasPressed('x') && game.state === 'flying' && !game.demo) pressWaterKey();
+  if (input.wasPressed('v') && game.state === 'flying' && !game.demo) pressWinchKey();
   if ((input.wasPressed('p') || input.wasPressed('escape')) && (game.state === 'flying' || game.state === 'paused')) {
     game.state = game.state === 'paused' ? 'flying' : 'paused';
   }
@@ -466,7 +708,7 @@ function frame(now) {
   drawScene(dt);
   if (game.state === 'flying' || game.state === 'paused') {
     drawTopHud(ctx, plane, game, WIDTH);
-    drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, WIDTH, HEIGHT);
+    drawRadarScope(ctx, plane, gates, thermals, deck, wrecks, WIDTH, HEIGHT, fireFronts, cargoRun);
     drawWarnings(ctx, plane, game, WIDTH, HEIGHT);
     if (game.demo) {
       ctx.fillStyle = 'rgba(8,20,30,0.7)';

@@ -94,18 +94,25 @@ export function buildHarbourTown() {
       wall: walls[Math.floor(rand() * walls.length)],
     });
   };
-  for (let row = 0; row < 9; row++) {
-    for (let col = 0; col < 12; col++) {
-      addHouse(3980 + col * 112 + (rand() - 0.5) * 40,
-        2780 + row * 118 + (rand() - 0.5) * 40);
+  for (let row = 0; row < 11; row++) {
+    for (let col = 0; col < 15; col++) {
+      addHouse(3920 + col * 104 + (rand() - 0.5) * 38,
+        2720 + row * 110 + (rand() - 0.5) * 38);
     }
   }
   // Village on the home island's east shore, right under the sortie 1
   // line from the start to gate 1 and the Gullpoint lighthouse.
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col < 8; col++) {
-      addHouse(1250 + col * 105 + (rand() - 0.5) * 36,
-        -900 + row * 110 + (rand() - 0.5) * 36);
+  for (let row = 0; row < 7; row++) {
+    for (let col = 0; col < 10; col++) {
+      addHouse(1180 + col * 98 + (rand() - 0.5) * 34,
+        -980 + row * 104 + (rand() - 0.5) * 34);
+    }
+  }
+  // Ember shore hamlet on the volcano island, under the sortie 3 line.
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 7; col++) {
+      addHouse(-2150 + col * 96 + (rand() - 0.5) * 32,
+        420 + row * 100 + (rand() - 0.5) * 32);
     }
   }
   return houses;
@@ -140,7 +147,7 @@ export const HARBOUR = {
 export function buildPineForest() {
   const rand = makeSeededRandom(4711);
   const trees = [];
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 1500; i++) {
     const peak = ISLAND_PEAKS[Math.floor(rand() * ISLAND_PEAKS.length)];
     const angle = rand() * Math.PI * 2;
     const dist = peak[2] * (0.25 + rand() * 0.62);

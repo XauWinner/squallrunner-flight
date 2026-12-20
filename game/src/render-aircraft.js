@@ -5,8 +5,8 @@
 
 export function drawAircraft(ctx, plane, time, width, height, cockpitMode) {
   const cx = width / 2;
-  const cy = cockpitMode ? height * 0.88 : height * 0.63 + plane.pitch * 70;
-  const s = cockpitMode ? 2.2 : 1.02;
+  const cy = cockpitMode ? height * 0.88 : height * 0.615 + plane.pitch * 70;
+  const s = cockpitMode ? 2.2 : 1.24;
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(plane.roll * 0.82);
@@ -47,6 +47,50 @@ export function drawAircraft(ctx, plane, time, width, height, cockpitMode) {
     ctx.moveTo(side * 96, 4); ctx.lineTo(side * 98, 24);
     ctx.stroke();
   }
+
+  // Floats and the belly water tank: she is a water-bomber now, and the
+  // scoop gear is part of her silhouette. Struts, stepped floats with spray
+  // rails, and the orange tank with its drop doors between them.
+  ctx.strokeStyle = 'rgba(40,56,72,0.9)';
+  ctx.lineWidth = 4.4;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(side * 16, 6); ctx.lineTo(side * 44, 40);
+    ctx.moveTo(side * 14, 52); ctx.lineTo(side * 44, 44);
+    ctx.stroke();
+    const floatGrad = ctx.createLinearGradient(side * 44 - 11, 0, side * 44 + 11, 0);
+    floatGrad.addColorStop(0, '#c8433a');
+    floatGrad.addColorStop(0.5, '#e8641e');
+    floatGrad.addColorStop(1, '#a83a20');
+    ctx.fillStyle = floatGrad;
+    ctx.beginPath();
+    ctx.moveTo(side * 44, -34);
+    ctx.quadraticCurveTo(side * 44 + 11, -6, side * 44 + 9, 44);
+    ctx.lineTo(side * 44 + 5, 78);
+    ctx.lineTo(side * 44 - 6, 78);
+    ctx.lineTo(side * 44 - 9, 40);
+    ctx.quadraticCurveTo(side * 44 - 11, -8, side * 44, -34);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(30,45,60,0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  const tankGrad = ctx.createLinearGradient(-17, 0, 17, 0);
+  tankGrad.addColorStop(0, '#b34a14');
+  tankGrad.addColorStop(0.5, '#f07a28');
+  tankGrad.addColorStop(1, '#9c3f10');
+  ctx.fillStyle = tankGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.quadraticCurveTo(17, 2, 15, 44);
+  ctx.quadraticCurveTo(12, 72, 0, 78);
+  ctx.quadraticCurveTo(-12, 72, -15, 44);
+  ctx.quadraticCurveTo(-17, 2, 0, -16);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(70,34,10,0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(0, 72); ctx.stroke();
 
   // Tailplane and fin with the squall-bird emblem.
   ctx.fillStyle = '#e8edf1';

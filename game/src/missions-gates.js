@@ -1,16 +1,18 @@
 // missions-gates.js — the campaign: 3 sorties, 18 storm gates, 12 thermals,
-// 9 rescue wrecks, 3 decks.
+// 9 rescue wrecks, 6 fire fronts, 3 cargo crates, 3 decks.
 // One job: define what each sortie asks of the pilot and where its furniture sits.
-// Sortie 1 teaches gates in daylight, sortie 2 forces low flying in a stronger
-// squall, sortie 3 is a dusk run to a lit moving deck in rain. Between gates,
-// wrecked boats fire red flares: drop a life buoy close enough and the crew
-// lives. Fuel, hull and score carry over between sorties; one upgrade is
-// chosen after each landing.
+// Sortie 1 is a dawn run over the home island, sortie 2 a blue-hour storm
+// over the harbour, sortie 3 a dusk run round the volcano. Between gates
+// the pilot works four jobs: buoy drops to flaring wrecks, scoop-and-drop
+// water bombing on burning pine fronts (fire-suppression.js), underslung
+// crate delivery on the winch (cargo-winch.js), and chained thermals.
+// Fuel, hull, score, part damage and feats carry over; one refit is chosen
+// after each graded deck landing (landing-grade.js).
 
 export const SORTIES = [
   {
-    name: 'Sortie 1 — First Squall',
-    brief: 'Thread 6 storm gates over the home island, drop buoys to 3 wrecked boats, then land on Deck KESTREL. Fuel carries over.',
+    name: 'Sortie 1 — Dawn Squall',
+    brief: 'Dawn over the home island: thread 6 storm gates, buoy 3 wrecks, scoop the sea and drown 2 pine fires, winch the village crate to the lighthouse, land on Deck KESTREL.',
     sky: 'day', windKnots: 9, rain: 0.25, gateRadius: 95,
     gates: [
       [900, 1500, 520], [-600, 2900, 640], [-2400, 2100, 560],
@@ -22,8 +24,8 @@ export const SORTIES = [
     start: { east: -700, north: -900, alt: 560, headingDeg: 33 },
   },
   {
-    name: 'Sortie 2 — Low Water',
-    brief: 'Six low gates over reef and harbour, 3 wrecks calling for buoys. Mind the squall, land on Deck OSPREY under way.',
+    name: 'Sortie 2 — Blue-Hour Harbour',
+    brief: 'Blue-hour storm: six low gates over reef and harbour, 3 wrecks, 2 fires on the town island, the harbour engine crate to the hilltop. Land on Deck OSPREY under way.',
     sky: 'squall', windKnots: 17, rain: 0.65, gateRadius: 82,
     gates: [
       [1800, 900, 300], [3600, 2400, 260], [5200, 4300, 340],
@@ -36,7 +38,7 @@ export const SORTIES = [
   },
   {
     name: 'Sortie 3 — Night Deck',
-    brief: 'Dusk, rain, six lit gates round the volcano, 3 last wrecks in the dark water. Bring her home to Deck MERLIN.',
+    brief: 'Dusk, rain, six lit gates round the volcano, 3 last wrecks, fires on the volcano shoulder, the beacon crate to Ember Shore. Bring her home to Deck MERLIN.',
     sky: 'dusk', windKnots: 13, rain: 0.9, gateRadius: 88,
     gates: [
       [-1800, 3600, 720], [-3600, 6200, 880], [-5800, 4200, 760],
@@ -51,11 +53,18 @@ export const SORTIES = [
 
 export const BUOYS_PER_SORTIE = 4; // 3 wrecks to save, 1 spare drop for a miss
 
+import { FIRE_FRONTS_BY_SORTIE } from './fire-suppression.js';
+import { CARGO_RUNS_BY_SORTIE } from './cargo-winch.js';
+import { FEAT_DEFINITIONS } from './landing-grade.js';
+
 export const CAMPAIGN_TOTALS = {
   sorties: SORTIES.length,
   gates: SORTIES.reduce((sum, s) => sum + s.gates.length, 0),
   thermals: SORTIES.reduce((sum, s) => sum + s.thermals.length, 0),
   rescues: SORTIES.reduce((sum, s) => sum + s.rescues.length, 0),
+  fireFronts: FIRE_FRONTS_BY_SORTIE.reduce((sum, fronts) => sum + fronts.length, 0),
+  cargoCrates: CARGO_RUNS_BY_SORTIE.length,
+  feats: FEAT_DEFINITIONS.length,
   decks: SORTIES.length,
 };
 

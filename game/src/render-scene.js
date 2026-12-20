@@ -8,22 +8,30 @@
 import { terrainHeightAt, terrainKindAt, TERRAIN_COLOURS, boatPositionAt, VOLCANO } from './world-terrain.js';
 import { roundRect } from './hud-instruments.js';
 
+// Three sorties, three lights: dawn gold over the home island, blue-hour
+// storm light over the harbour, dusk fire over the volcano. Each sky carries
+// a mid band and a horizon glow colour so the gradient is a place, not a wash.
 export const SKY_STYLES = {
-  day:    { top: '#2e6da8', horizon: '#c4dfef', fog: [196, 223, 239], sun: '#fff3c4', sunAlt: 0.62, sea: [22, 82, 112] },
-  squall: { top: '#1f364e', horizon: '#829eb0', fog: [130, 158, 176], sun: '#e8e4c8', sunAlt: 0.4, sea: [14, 56, 82] },
-  dusk:   { top: '#2b2a55', horizon: '#e8835a', fog: [196, 128, 104], sun: '#ffb347', sunAlt: 0.1, sea: [26, 52, 84] },
+  day:    { name: 'dawn', top: '#1d4e7a', mid: '#5d94bd', horizon: '#f2c98a', glow: 'rgba(255,176,92,', fog: [206, 196, 176], sun: '#ffe9b0', sunAlt: 0.3, sea: [20, 78, 108] },
+  squall: { name: 'blue-hour', top: '#14283f', mid: '#33506e', horizon: '#c98a5e', glow: 'rgba(255,150,80,', fog: [128, 140, 160], sun: '#ffb877', sunAlt: 0.16, sea: [13, 52, 80] },
+  dusk:   { name: 'dusk', top: '#23204a', mid: '#5a3a63', horizon: '#f08a4e', glow: 'rgba(255,120,60,', fog: [196, 128, 104], sun: '#ffb347', sunAlt: 0.08, sea: [24, 50, 82] },
 };
 
 export function makeCamera(plane, mode) {
-  const back = mode === 'cockpit' ? 6 : 46;
-  const up = mode === 'cockpit' ? 4 : 15;
-  const camEast = plane.east - Math.sin(plane.heading) * back;
-  const camNorth = plane.north - Math.cos(plane.heading) * back;
-  const camAlt = plane.alt + up - Math.sin(plane.pitch) * back * 0.55;
+  // Cinematic chase: low, close and offset to starboard, so the aircraft
+  // sits large in frame against the world instead of floating top-down in
+  // the middle of empty sky. The offset eases with roll for a banking feel.
+  const back = mode === 'cockpit' ? 6 : 54;
+  const up = mode === 'cockpit' ? 4 : 10;
+  const side = mode === 'cockpit' ? 0 : 13;
+  const camEast = plane.east - Math.sin(plane.heading) * back + Math.cos(plane.heading) * side;
+  const camNorth = plane.north - Math.cos(plane.heading) * back - Math.sin(plane.heading) * side;
+  const camAlt = plane.alt + up - Math.sin(plane.pitch) * back * 0.5;
   return {
     east: camEast, north: camNorth, alt: camAlt,
-    heading: plane.heading, pitch: plane.pitch * 0.62 + 0.085,
-    roll: plane.roll * 0.42, focal: 640,
+    heading: plane.heading - (mode === 'cockpit' ? 0 : 0.045),
+    pitch: plane.pitch * 0.58 + 0.062,
+    roll: plane.roll * 0.46, focal: 660,
   };
 }
 
@@ -70,12 +78,27 @@ function smoothNoise(x, z) {
 }
 
 export function drawSky(ctx, camera, sky, time, width, height) {
-  const gradient = ctx.createLinearGradient(0, 0, 0, height * 0.74);
+  const gradient = ctx.createLinearGradient(0, 0, 0, height * 0.78);
   gradient.addColorStop(0, sky.top);
-  gradient.addColorStop(0.72, sky.horizon);
+  gradient.addColorStop(0.42, sky.mid);
+  gradient.addColorStop(0.78, sky.horizon);
   gradient.addColorStop(1, sky.horizon);
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
+  // High cirrus bands catching the low sun, drifting with the squall wind.
+  for (let band = 0; band < 7; band++) {
+    const by = height * (0.06 + band * 0.055) + Math.sin(time * 0.05 + band * 2.1) * 6;
+    const bx = ((band * 431 + time * 9) % (width + 700)) - 350;
+    const bandGrad = ctx.createRadialGradient(bx, by, 0, bx, by, 340);
+    bandGrad.addColorStop(0, `${sky.glow}${0.16 - band * 0.014})`);
+    bandGrad.addColorStop(1, `${sky.glow}0)`);
+    ctx.fillStyle = bandGrad;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(1, 0.14);
+    ctx.beginPath(); ctx.arc(0, 0, 340, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
   // Sun disc with a halo, placed by heading so turns sweep it across the sky.
   const sunHeading = 2.25; // west-southwest, the storm light
   let relative = sunHeading - camera.heading;
@@ -84,14 +107,21 @@ export function drawSky(ctx, camera, sky, time, width, height) {
   if (Math.abs(relative) < 1.25) {
     const sx = width / 2 + Math.tan(relative) * camera.focal;
     const sy = height * (0.52 - sky.sunAlt) + Math.tan(camera.pitch) * camera.focal * 0.6;
-    const halo = ctx.createRadialGradient(sx, sy, 4, sx, sy, 210);
-    halo.addColorStop(0, 'rgba(255,240,190,0.9)');
-    halo.addColorStop(0.25, 'rgba(255,214,140,0.38)');
-    halo.addColorStop(1, 'rgba(255,214,140,0)');
+    const halo = ctx.createRadialGradient(sx, sy, 4, sx, sy, 330);
+    halo.addColorStop(0, 'rgba(255,246,210,0.95)');
+    halo.addColorStop(0.18, `${sky.glow}0.55)`);
+    halo.addColorStop(0.5, `${sky.glow}0.2)`);
+    halo.addColorStop(1, `${sky.glow}0)`);
     ctx.fillStyle = halo;
-    ctx.fillRect(sx - 220, sy - 220, 440, 440);
+    ctx.fillRect(sx - 340, sy - 340, 680, 680);
     ctx.fillStyle = sky.sun;
-    ctx.beginPath(); ctx.arc(sx, sy, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx, sy, 34, 0, Math.PI * 2); ctx.fill();
+    // Sun pillar: a vertical shaft of light under the low sun.
+    const pillar = ctx.createLinearGradient(sx, sy, sx, sy + 300);
+    pillar.addColorStop(0, `${sky.glow}0.32)`);
+    pillar.addColorStop(1, `${sky.glow}0)`);
+    ctx.fillStyle = pillar;
+    ctx.fillRect(sx - 13, sy, 26, 300);
   }
   drawCloudLayer(ctx, camera, sky, time, width, height);
 }
@@ -125,34 +155,43 @@ function drawCloudLayer(ctx, camera, sky, time, width, height) {
     drawn.push({ p, cloud });
   }
   drawn.sort((a, b) => b.p.depth - a.p.depth);
-  const stormy = sky.top !== '#2e6da8';
+  const stormy = sky.name !== 'dawn';
   for (const { p, cloud } of drawn) {
     const w = cloud.size * p.scale * (cloud.low ? 0.55 : 1), h = w * 0.5;
     if (w < 16) continue;
-    // Piled cumulus: a lit crown of lobes over a dark squall belly.
-    const crown = stormy ? 'rgba(172,190,206,0.9)' : 'rgba(255,255,255,0.92)';
-    const mid = stormy ? 'rgba(128,148,168,0.9)' : 'rgba(232,240,247,0.88)';
-    const belly = stormy ? 'rgba(58,78,98,0.85)' : 'rgba(148,170,188,0.72)';
+    // Layered cumulus with a vertical light gradient: warm lit crown where
+    // the low sun catches it, blue-grey body, dark squall belly underneath.
+    // Each lobe is a soft radial puff, not a flat cartoon ellipse.
     const lobes = [
       [0, 0.02, 0.44, 0.36], [-0.36, 0.12, 0.31, 0.27], [0.38, 0.1, 0.33, 0.29],
       [-0.15, -0.22, 0.29, 0.32], [0.17, -0.26, 0.27, 0.34], [0.02, -0.42, 0.2, 0.27],
       [-0.5, 0.22, 0.2, 0.18], [0.54, 0.2, 0.21, 0.19],
+      [-0.24, -0.05, 0.24, 0.24], [0.28, -0.08, 0.25, 0.25],
     ];
-    ctx.fillStyle = belly;
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y + h * 0.3, w * 0.46, h * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = mid;
+    const puff = (cx, cy, rx, ry, stops) => {
+      const grad = ctx.createRadialGradient(cx - rx * 0.25, cy - ry * 0.45, rx * 0.1, cx, cy, rx);
+      for (const [at, colour] of stops) grad.addColorStop(at, colour);
+      ctx.fillStyle = grad;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    };
+    const bellyStops = stormy
+      ? [[0, 'rgba(86,104,128,0.85)'], [0.7, 'rgba(52,70,92,0.82)'], [1, 'rgba(52,70,92,0)']]
+      : [[0, 'rgba(168,188,206,0.8)'], [0.7, 'rgba(128,152,178,0.72)'], [1, 'rgba(128,152,178,0)']];
+    puff(p.x, p.y + h * 0.3, w * 0.5, h * 0.34, bellyStops);
+    const bodyStops = stormy
+      ? [[0, 'rgba(196,206,220,0.92)'], [0.55, 'rgba(138,158,182,0.9)'], [1, 'rgba(110,132,158,0)']]
+      : [[0, 'rgba(255,248,238,0.95)'], [0.55, 'rgba(226,234,242,0.9)'], [1, 'rgba(200,216,230,0)']];
     for (const [ox, oy, rx, ry] of lobes) {
-      ctx.beginPath();
-      ctx.ellipse(p.x + ox * w, p.y + oy * h, rx * w, ry * h * 1.55, 0, 0, Math.PI * 2);
-      ctx.fill();
+      puff(p.x + ox * w, p.y + oy * h, rx * w, ry * h * 1.5, bodyStops);
     }
-    ctx.fillStyle = crown;
+    // Warm rim light on the sunward crown lobes.
+    const rimStops = [[0, `${sky.glow}0.85)`], [0.6, `${sky.glow}0.34)`], [1, `${sky.glow}0)`]];
     for (const [ox, oy, rx, ry] of lobes.slice(3, 6)) {
-      ctx.beginPath();
-      ctx.ellipse(p.x + ox * w, p.y + oy * h - h * 0.07, rx * w * 0.82, ry * h * 1.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      puff(p.x + ox * w - w * 0.05, p.y + oy * h - h * 0.13, rx * w * 0.8, ry * h * 1.05, rimStops);
     }
   }
 }
@@ -262,6 +301,103 @@ export function drawTerrain(ctx, camera, sky, time, width, height) {
         ctx.beginPath();
         ctx.ellipse(fleck.x, fleck.y, Math.max(1.4, 15 * fleck.scale), Math.max(0.7, 4 * fleck.scale), 0, 0, Math.PI * 2);
         ctx.fill();
+      }
+    }
+    // Near-ground texture so low flight reads as a place, not a colour:
+    // wave arcs on the sea, canopy speckle in the pine, strata on rock,
+    // field rows on grass. All deterministic per quad.
+    if (quad.dist < 2600) {
+      const centre = projectPoint(camera, quad.midEast, quad.midNorth, midHeight + 1, width, height);
+      if (centre) {
+        const seed = hash2(quad.e0 / cell + 91, quad.n0 / cell - 47);
+        if (kind === 'sea') {
+          ctx.strokeStyle = 'rgba(200,232,248,0.28)';
+          ctx.lineWidth = Math.max(0.8, 2.2 * centre.scale);
+          for (let arc = 0; arc < 3; arc++) {
+            const phase = (time * 0.5 + seed + arc * 0.33) % 1;
+            ctx.globalAlpha = 0.5 * (1 - phase);
+            ctx.beginPath();
+            ctx.ellipse(centre.x, centre.y, Math.max(2, (18 + phase * 52) * centre.scale),
+              Math.max(1, (6 + phase * 16) * centre.scale), 0, Math.PI * 0.15, Math.PI * 0.85);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        } else if (kind === 'pine' || kind === 'grass') {
+          for (let dot = 0; dot < 7; dot++) {
+            const dx = (hash2(quad.e0 / cell + dot * 13, quad.n0 / cell) - 0.5) * cell * 0.85;
+            const dn = (hash2(quad.e0 / cell, quad.n0 / cell + dot * 17) - 0.5) * cell * 0.85;
+            const spot = projectPoint(camera, quad.midEast + dx, quad.midNorth + dn, midHeight + 4, width, height);
+            if (!spot) continue;
+            ctx.fillStyle = kind === 'pine'
+              ? (dot % 2 ? 'rgba(24,74,42,0.75)' : 'rgba(64,140,84,0.7)')
+              : (dot % 2 ? 'rgba(96,150,66,0.65)' : 'rgba(150,182,96,0.6)');
+            ctx.beginPath();
+            ctx.ellipse(spot.x, spot.y, Math.max(1.2, 13 * spot.scale), Math.max(0.8, 7 * spot.scale), 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (kind === 'rock' || kind === 'snow') {
+          ctx.strokeStyle = kind === 'snow' ? 'rgba(190,214,232,0.55)' : 'rgba(70,64,62,0.5)';
+          ctx.lineWidth = Math.max(0.9, 3 * centre.scale);
+          ctx.beginPath();
+          ctx.moveTo(points[3].x, points[3].y + (points[0].y - points[3].y) * seed);
+          ctx.lineTo(points[2].x, points[2].y + (points[1].y - points[2].y) * (1 - seed));
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  drawCoastDetail(ctx, camera, sky, time, width, height);
+}
+
+// Roads, a river and street lights: the connective tissue that makes the
+// towns read as inhabited from the air. Fixed polylines on real ground.
+const COAST_ROADS = [
+  [[1450, -950], [1600, -300], [1700, 420], [1750, 900]],          // village to lighthouse
+  [[4050, 2750], [4520, 2620], [4700, 2950], [5050, 3400]],        // harbour to town crown
+  [[4520, 2620], [4900, 2750], [5400, 2900], [5600, 2900]],        // harbour to hilltop drop
+  [[-800, -200], [-1300, 300], [-1800, 800]],                      // ember shore track
+];
+const COAST_RIVER = [[-300, 2100], [-700, 1500], [-500, 800], [-900, 100], [-1400, -500]];
+
+export function drawCoastDetail(ctx, camera, sky, time, width, height) {
+  const drawLine = (points, style, widthMetres) => {
+    ctx.strokeStyle = style;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    let prev = null;
+    for (const [east, north] of points) {
+      const ground = Math.max(1, terrainHeightAt(east, north));
+      const p = projectPoint(camera, east, north, ground + 2, width, height);
+      if (p && prev) {
+        ctx.lineWidth = Math.max(1, widthMetres * p.scale);
+        ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      }
+      prev = p;
+    }
+  };
+  for (const road of COAST_ROADS) {
+    drawLine(road, 'rgba(58,54,50,0.85)', 15);
+    drawLine(road, 'rgba(240,232,200,0.5)', 2.4);
+  }
+  drawLine(COAST_RIVER, 'rgba(90,170,210,0.75)', 26);
+  drawLine(COAST_RIVER, 'rgba(200,238,252,0.55)', 7);
+  // Street lights along the harbour road, lit in every light but brightest
+  // at blue-hour and dusk.
+  const lampAlpha = sky.name === 'dawn' ? 0.55 : 0.95;
+  for (const road of COAST_ROADS) {
+    for (let seg = 0; seg < road.length - 1; seg++) {
+      for (let step = 0; step < 6; step++) {
+        const t = step / 6;
+        const east = road[seg][0] + (road[seg + 1][0] - road[seg][0]) * t;
+        const north = road[seg][1] + (road[seg + 1][1] - road[seg][1]) * t;
+        const ground = Math.max(1, terrainHeightAt(east, north));
+        const p = projectPoint(camera, east, north, ground + 16, width, height);
+        if (!p || p.depth > 5200) continue;
+        const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, Math.max(3, 17 * p.scale));
+        glow.addColorStop(0, `rgba(255,214,130,${lampAlpha})`);
+        glow.addColorStop(1, 'rgba(255,214,130,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(3, 17 * p.scale), 0, Math.PI * 2); ctx.fill();
       }
     }
   }
@@ -388,63 +524,172 @@ export function drawCarrierDeck(ctx, camera, deck, time, width, height) {
   const deckTop = [corner(-215, -40, deckAlt), corner(215, -40, deckAlt), corner(215, 40, deckAlt), corner(-215, 40, deckAlt)];
   if (hull.some((p) => !p) || deckTop.some((p) => !p)) return;
   const poly = (points, style) => {
+    if (points.some((p) => !p)) return;
     ctx.fillStyle = style;
     ctx.beginPath();
     points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.closePath(); ctx.fill();
   };
-  // Wake trailing behind the moving deck, foam widening astern.
-  const wake = [corner(-235, -28, 1), corner(-235, 28, 1), corner(-780, 76, 1), corner(-780, -76, 1)];
-  if (!wake.some((p) => !p)) poly(wake, 'rgba(225,242,250,0.22)');
+  const line = (a, b, style, widthMetres) => {
+    if (!a || !b) return;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = Math.max(1, widthMetres * a.scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  };
+  const glowDot = (p, radiusMetres, colour) => {
+    if (!p) return;
+    const r = Math.min(9, Math.max(1.8, radiusMetres * p.scale));
+    const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3.2);
+    halo.addColorStop(0, colour);
+    halo.addColorStop(1, 'rgba(255,210,110,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff6d8';
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.55, 0, Math.PI * 2); ctx.fill();
+  };
+  // Layered wake: foam chevrons widening astern, a bow V-wave and hull-side
+  // wash, so the deck reads as steaming hard even in a still frame.
+  const wake = [corner(-235, -28, 1), corner(-235, 28, 1), corner(-1150, 118, 1), corner(-1150, -118, 1)];
+  poly(wake, 'rgba(225,242,250,0.16)');
+  for (let band = 0; band < 6; band++) {
+    const along = -300 - band * 145, half = 34 + band * 13;
+    const alpha = 0.5 - band * 0.07;
+    line(corner(along, -half, 1.2), corner(along - 62, 0, 1.2), `rgba(238,248,252,${alpha})`, 9);
+    line(corner(along - 62, 0, 1.2), corner(along, half, 1.2), `rgba(238,248,252,${alpha})`, 9);
+  }
+  line(corner(238, 0, 1.2), corner(60, -128, 1.2), 'rgba(240,250,255,0.4)', 8);
+  line(corner(238, 0, 1.2), corner(60, 128, 1.2), 'rgba(240,250,255,0.4)', 8);
   const bowFoam = corner(238, 0, 1);
   if (bowFoam) {
-    ctx.fillStyle = 'rgba(240,250,255,0.55)';
+    ctx.fillStyle = 'rgba(240,250,255,0.6)';
     ctx.beginPath();
-    ctx.ellipse(bowFoam.x, bowFoam.y, Math.max(2, 46 * bowFoam.scale), Math.max(1, 13 * bowFoam.scale), 0, 0, Math.PI * 2);
+    ctx.ellipse(bowFoam.x, bowFoam.y, Math.max(2, 52 * bowFoam.scale), Math.max(1, 15 * bowFoam.scale), 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  // Sequenced approach lights floating astern on the centreline, chasing
+  // toward the stern: the final-approach string a pilot actually flies.
+  for (let i = 0; i < 7; i++) {
+    const along = -310 - i * 78;
+    const chase = (Math.floor(time * 3) + i) % 7 === 0;
+    glowDot(corner(along, 0, 3), chase ? 7.5 : 4.2,
+      chase ? 'rgba(120,255,170,0.9)' : 'rgba(255,214,130,0.75)');
+  }
   poly(hull, '#33414e');
-  poly([hull[0], hull[1], deckTop[1], deckTop[0]], '#46586a');
+  poly([hull[0], hull[1], deckTop[1], deckTop[0]], '#4a5e70');
   poly([hull[3], hull[2], deckTop[2], deckTop[3]], '#3a4a5a');
-  poly(deckTop, '#222c36');
-  for (let along = -190; along <= 190; along += 42) {
-    const a = corner(along, -3.4, deckAlt + 0.6), b = corner(along + 22, 3.4, deckAlt + 0.6);
-    if (a && b) {
-      ctx.strokeStyle = '#f4f7f9';
-      ctx.lineWidth = Math.max(1.2, 5.5 * a.scale);
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  // Waterline stripe and a row of lit portholes along both hull sides.
+  line(corner(-232, -52, 7), corner(232, -52, 7), '#e8641e', 4.5);
+  line(corner(-232, 52, 7), corner(232, 52, 7), '#c8501a', 4.5);
+  for (let along = -200; along <= 200; along += 36) {
+    for (const across of [-52, 52]) {
+      const p = corner(along, across, 19);
+      if (!p) continue;
+      ctx.fillStyle = 'rgba(255,226,150,0.95)';
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1.1, 3 * p.scale), 0, Math.PI * 2); ctx.fill();
     }
+  }
+  poly(deckTop, '#232e39');
+  // Two-tone deck halves and glowing edge strips frame the landing area.
+  poly([corner(-215, 0, deckAlt + 0.3), corner(215, 0, deckAlt + 0.3),
+    corner(215, 40, deckAlt + 0.3), corner(-215, 40, deckAlt + 0.3)], 'rgba(90,115,135,0.35)');
+  line(corner(-215, -39, deckAlt + 0.8), corner(215, -39, deckAlt + 0.8), 'rgba(255,190,80,0.85)', 3.4);
+  line(corner(-215, 39, deckAlt + 0.8), corner(215, 39, deckAlt + 0.8), 'rgba(255,190,80,0.85)', 3.4);
+  // Threshold chevrons at the stern, the touchdown-zone box, and four
+  // arrestor wires: the markings the landing grade is judged against.
+  for (let i = 0; i < 4; i++) {
+    const across = -27 + i * 18;
+    line(corner(-212, across, deckAlt + 0.9), corner(-182, across + 8, deckAlt + 0.9), '#ffd34d', 5);
+    line(corner(-182, across + 8, deckAlt + 0.9), corner(-212, across + 16, deckAlt + 0.9), '#ffd34d', 5);
+  }
+  line(corner(-150, -17, deckAlt + 0.9), corner(-38, -17, deckAlt + 0.9), 'rgba(244,247,249,0.9)', 3.6);
+  line(corner(-150, 17, deckAlt + 0.9), corner(-38, 17, deckAlt + 0.9), 'rgba(244,247,249,0.9)', 3.6);
+  line(corner(-150, -17, deckAlt + 0.9), corner(-150, 17, deckAlt + 0.9), 'rgba(244,247,249,0.9)', 3.6);
+  line(corner(-38, -17, deckAlt + 0.9), corner(-38, 17, deckAlt + 0.9), 'rgba(244,247,249,0.9)', 3.6);
+  for (const along of [-122, -100, -78, -56]) {
+    line(corner(along, -19, deckAlt + 1.1), corner(along, 19, deckAlt + 1.1), '#141c24', 3.2);
+    line(corner(along, -19, deckAlt + 1.2), corner(along, -12, deckAlt + 1.2), '#ffd34d', 3.2);
+    line(corner(along, 12, deckAlt + 1.2), corner(along, 19, deckAlt + 1.2), '#ffd34d', 3.2);
+  }
+  for (let along = -190; along <= 190; along += 42) {
+    line(corner(along, 0, deckAlt + 0.7), corner(along + 22, 0, deckAlt + 0.7), '#f4f7f9', 5.5);
   }
   const blink = Math.sin(time * 4.2) > 0;
   for (let along = -205; along <= 205; along += 34) {
     for (const across of [-37, 37]) {
-      const p = corner(along, across, deckAlt + 2);
-      if (!p) continue;
-      ctx.fillStyle = blink ? '#ffd34d' : '#ff9d2e';
-      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1.6, 5 * p.scale), 0, Math.PI * 2); ctx.fill();
+      glowDot(corner(along, across, deckAlt + 2), 4.6,
+        blink ? 'rgba(255,211,77,0.9)' : 'rgba(255,157,46,0.9)');
     }
   }
-  // Island tower with a lit bridge, offset to starboard like a real carrier.
+  // Optical landing aid beside the stern: the meatball stack, green over
+  // amber, that tells the pilot she is on the glide path.
+  line(corner(-196, 47, deckAlt), corner(-196, 47, deckAlt + 26), '#2c3947', 3);
+  glowDot(corner(-196, 47, deckAlt + 24), 5.5, 'rgba(90,255,150,0.95)');
+  glowDot(corner(-196, 47, deckAlt + 15), 4.4, 'rgba(255,190,80,0.9)');
+  glowDot(corner(-196, 47, deckAlt + 7), 4.4, 'rgba(255,90,70,0.85)');
+  // Parked aircraft forward, folded into the deck park either side.
+  for (const [along, across] of [[150, -24], [104, 25]]) {
+    const nose = corner(along + 30, across, deckAlt + 7);
+    const tail = corner(along - 30, across, deckAlt + 7);
+    const wingL = corner(along + 2, across - 24, deckAlt + 6);
+    const wingR = corner(along + 2, across + 24, deckAlt + 6);
+    line(wingL, wingR, '#aebfcc', 6);
+    line(tail, nose, '#e8eef2', 8);
+    line(tail, nose, '#e8641e', 2.6);
+  }
+  // Deck crew in coloured jerseys: yellow directors, red ordnance, green
+  // catapult crew clustered where the work happens.
+  const jerseys = ['#ffd34d', '#e8433a', '#2ee66b', '#f4f7f9', '#7d5ba6'];
+  for (let i = 0; i < 16; i++) {
+    const along = -160 + (i * 53) % 330;
+    const across = (i % 2 ? 1 : -1) * (26 + (i * 7) % 9);
+    const p = corner(along, across, deckAlt + 4);
+    if (!p) continue;
+    ctx.fillStyle = jerseys[i % jerseys.length];
+    ctx.beginPath(); ctx.arc(p.x, p.y, Math.min(4.5, Math.max(1.3, 3.6 * p.scale)), 0, Math.PI * 2); ctx.fill();
+  }
+  // Island tower with lit bridge windows, a turning radar bar and a mast
+  // beacon, offset to starboard like a real carrier.
   const towerBase = corner(60, 52, deckAlt), towerTop = corner(60, 52, deckAlt + 62);
   const towerSide = corner(112, 52, deckAlt + 62), towerSideBase = corner(112, 52, deckAlt);
   if (towerBase && towerTop && towerSide && towerSideBase) {
-    poly([towerBase, towerSideBase, towerSide, towerTop], '#3c4c5c');
-    ctx.fillStyle = '#ffe9a8';
-    const bridge = corner(86, 52, deckAlt + 50);
-    if (bridge) ctx.fillRect(bridge.x - 10 * bridge.scale, bridge.y - 3.4 * bridge.scale, 20 * bridge.scale, 6.8 * bridge.scale);
+    poly([towerBase, towerSideBase, towerSide, towerTop], '#42566a');
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 4; col++) {
+        const win = corner(66 + col * 13, 52, deckAlt + 18 + row * 15);
+        if (!win) continue;
+        ctx.fillStyle = row === 2 ? '#ffe9a8' : 'rgba(255,233,168,0.75)';
+        const w = Math.max(1.4, 6.5 * win.scale);
+        ctx.fillRect(win.x - w / 2, win.y - w * 0.32, w, w * 0.64);
+      }
+    }
+    const radar = corner(86, 52, deckAlt + 70);
+    if (radar) {
+      const sweep = time * 1.9;
+      const bar = Math.max(4, 30 * radar.scale);
+      ctx.strokeStyle = '#cfe0ec';
+      ctx.lineWidth = Math.max(1.2, 3 * radar.scale);
+      ctx.beginPath();
+      ctx.moveTo(radar.x - Math.cos(sweep) * bar, radar.y - Math.sin(sweep) * bar * 0.3);
+      ctx.lineTo(radar.x + Math.cos(sweep) * bar, radar.y + Math.sin(sweep) * bar * 0.3);
+      ctx.stroke();
+    }
     const mast = corner(86, 52, deckAlt + 96);
     if (mast) {
       ctx.strokeStyle = '#2c3947';
       ctx.lineWidth = Math.max(1.2, 3.4 * mast.scale);
       ctx.beginPath(); ctx.moveTo(towerTop.x, towerTop.y); ctx.lineTo(mast.x, mast.y); ctx.stroke();
-      ctx.fillStyle = Math.sin(time * 3.2) > 0 ? '#ff5544' : '#771f18';
-      ctx.beginPath(); ctx.arc(mast.x, mast.y, Math.max(1.6, 4.6 * mast.scale), 0, Math.PI * 2); ctx.fill();
+      glowDot(mast, 4.6, Math.sin(time * 3.2) > 0 ? 'rgba(255,85,68,0.95)' : 'rgba(160,50,40,0.7)');
     }
   }
-  const stern = corner(-168, 0, deckAlt + 1);
+  const stern = corner(-196, 0, deckAlt + 1);
   if (stern && stern.scale > 0.05) {
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.font = `800 ${Math.max(9, 34 * stern.scale)}px system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(10,18,26,0.55)';
+    const labelW = Math.min(168, Math.max(52, 150 * stern.scale));
+    const labelH = Math.min(40, Math.max(15, 42 * stern.scale));
+    ctx.fillRect(stern.x - labelW / 2, stern.y - labelH * 0.78, labelW, labelH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${Math.min(32, Math.max(10, 36 * stern.scale))}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(deck.name, stern.x, stern.y);
   }
@@ -468,12 +713,12 @@ export function drawProps(ctx, camera, world, sky, time, width, height) {
   for (const mark of world.landmarks) add('landmark', mark, mark.east, mark.north, 6000);
   add('volcano', VOLCANO, VOLCANO.east, VOLCANO.north, 11000);
   items.sort((a, b) => b.dist - a.dist); // painter's order, far to near
-  const dusk = sky.top === '#2b2a55';
-  const gloomy = sky.top !== '#2e6da8';
+  const dusk = sky.name === 'dusk';
+  const gloomy = sky.name !== 'dawn';
   // Keep the NEAREST props (the tail of the far-to-near sort). Slicing the
   // head kept the farthest and silently dropped every prop beside the
   // flight line — the coast looked empty exactly where the pilot flies.
-  for (const { kind, item } of items.slice(-420)) {
+  for (const { kind, item } of items.slice(-680)) {
     if (kind === 'tree') drawPine(ctx, camera, item, width, height);
     else if (kind === 'house') drawHouse(ctx, camera, item, gloomy, width, height);
     else if (kind === 'container') drawContainer(ctx, camera, item, width, height);
@@ -920,14 +1165,21 @@ export function drawSquallCell(ctx, camera, cell, time, width, height) {
     ctx.fillStyle = grad;
     ctx.fillRect(base.x - w / 2, top.y, w, base.y - top.y);
   }
-  // The dark anvil head riding on top of the wall.
+  // The anvil head riding on top of the wall: soft gradient puffs with a
+  // lit crown, never a flat dark blob.
   const headW = Math.max(20, cell.radius * 1.9 * centre.scale);
-  ctx.fillStyle = 'rgba(56,76,96,0.88)';
   for (const [ox, oy, rx, ry] of [[0, 0, 0.5, 0.3], [-0.34, 0.1, 0.34, 0.24], [0.36, 0.08, 0.36, 0.26], [0, -0.24, 0.34, 0.26]]) {
-    ctx.beginPath();
-    ctx.ellipse(centre.x + ox * headW, centre.y + oy * headW * 0.5,
-      rx * headW, ry * headW * 0.62, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const px = centre.x + ox * headW, py = centre.y + oy * headW * 0.5;
+    const grad = ctx.createRadialGradient(px, py - ry * headW * 0.3, rx * headW * 0.1, px, py, rx * headW);
+    grad.addColorStop(0, 'rgba(150,168,188,0.88)');
+    grad.addColorStop(0.55, 'rgba(92,112,134,0.86)');
+    grad.addColorStop(1, 'rgba(70,90,112,0)');
+    ctx.fillStyle = grad;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1, (ry * 0.62) / rx);
+    ctx.beginPath(); ctx.arc(0, 0, rx * headW, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
   // Forked lightning inside the cell, deterministic per strike.
   const strike = Math.floor(time * 0.45);
